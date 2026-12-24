@@ -11,10 +11,8 @@
 #![dialect(Rust)]
 #![targets("x86_64-windows")]
 
-mod program;
-
+use driver::{Program, Windows};
 use pictures::{Difference, Picture, Table};
-use program::{Program, Windows};
 use std::process::ExitCode;
 
 const WM_MOUSEMOVE: usize = 0x200;

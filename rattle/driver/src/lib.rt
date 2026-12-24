@@ -1,10 +1,20 @@
-//! A program that this one started, and Windows' functions for it.
+//! Starts other programs, and moves the mouse, clicks and measures as a person with a clock would.
+//!
+//! Nothing here has a proof, so it is in the dialect that checks each index and each sum while it runs.
+
+#![dialect(Rust)]
+#![targets("x86_64-windows")]
 
 use pictures::Picture;
 use std::time::{Duration, Instant};
 use windows::{Function, Library, last_error, text, wide};
 
 const WM_CLOSE: usize = 0x10;
+const WM_MOUSEMOVE: usize = 0x200;
+/// STARTF_USESTDHANDLES.
+const USE_HANDLES: u64 = 0x100;
+/// In milliseconds. A frame takes less.
+const BETWEEN_MOVES: u64 = 10;
 /// The limits in seconds: until there is a window, until the picture stays the same, until a closed program ends.
 const OPENING: u64 = 10;
 const READING: u64 = 90;
@@ -113,15 +123,31 @@ impl Windows {
     }
 }
 
-/// A command line of a program and one argument. Backslashes before the last quote are doubled, or they would hide it.
-fn command_line(program: &str, argument: &str) -> Vec<u16> {
-    let ends = argument.len() - argument.trim_end_matches('\\').len();
-    let mut line = format!("\"{program}\" \"{argument}");
-    for _ in 0..ends {
-        line.push('\\');
+/// A command line of a program and its arguments. Backslashes before a last quote are doubled, or they would hide it.
+fn command_line(program: &str, arguments: &[&str]) -> Vec<u16> {
+    let mut line = format!("\"{program}\"");
+    for argument in arguments {
+        let ends = argument.len() - argument.trim_end_matches('\\').len();
+        line.push_str(&format!(" \"{argument}"));
+        for _ in 0..ends {
+            line.push('\\');
+        }
+        line.push('"');
     }
-    line.push('"');
     wide(&line)
+}
+
+/// What a program has used since it started.
+#[derive(Clone, Copy)]
+pub struct Usage {
+    /// The time on all processors together, in microseconds. Windows counts it in steps of 15.6 ms.
+    pub cpu: u64,
+    /// The clock cycles on all processors together, which Windows counts exactly.
+    pub cycles: u64,
+    /// The most memory that it held at once, in bytes.
+    pub peak: u64,
+    /// From the start to the end in microseconds, or 0 while it runs.
+    pub wall: u64,
 }
 
 /// A started program. It is ended when this value goes away.
@@ -147,25 +173,30 @@ impl Drop for Program<'_> {
 }
 
 impl<'a> Program<'a> {
-    /// Starts the program on the folder and waits for its window.
-    pub fn start(windows: &'a Windows, name: &'a str, path: &str, folder: &str) -> Result<Program<'a>, String> {
+    /// Starts the program with these arguments. What it prints goes to the handle `output`, if that isn't 0.
+    fn create(windows: &'a Windows, name: &'a str, path: &str, arguments: &[&str], output: usize) -> Result<Program<'a>, String> {
         let kernel = windows.kernel;
         let path = windows.whole_path(path)?;
-        let (application, mut command) = (wide(&path), command_line(&path, folder));
+        let (application, mut command) = (wide(&path), command_line(&path, arguments));
         // STARTUPINFOW, whose first field is its size, and PROCESS_INFORMATION: two handles, then two numbers of 32 bits.
         let mut startup = [0u64; 13];
         startup[0] = 104;
+        if output != 0 {
+            startup[7] = USE_HANDLES << 32;
+            startup[11] = output as u64;
+            startup[12] = output as u64;
+        }
         let mut started = [0u64; 3];
         let is_started = unsafe {
             kernel.get("CreateProcessW").call(&[
-                application.as_ptr() as usize, command.as_mut_ptr() as usize, 0, 0, 0, CREATE_SUSPENDED, 0, 0,
+                application.as_ptr() as usize, command.as_mut_ptr() as usize, 0, 0, (output != 0) as usize, CREATE_SUSPENDED, 0, 0,
                 startup.as_mut_ptr() as usize, started.as_mut_ptr() as usize,
             ])
         } as u32 != 0;
         if !is_started {
-            return Err(format!("The {name} program {path} didn't start. {} Give the path of a program with a window.", reason(kernel)));
+            return Err(format!("The {name} program {path} didn't start. {} Give the path of a program.", reason(kernel)));
         }
-        let mut program = Program { windows, name, process: started[0] as usize, id: started[2] as u32, window: 0 };
+        let program = Program { windows, name, process: started[0] as usize, id: started[2] as u32, window: 0 };
         let thread = started[1] as usize;
         // It waits until it is in the job, so there is no moment in which it could outlive this program.
         let is_ours = unsafe { kernel.get("AssignProcessToJobObject").call(&[windows.job, program.process]) } as u32 != 0;
@@ -179,6 +210,95 @@ impl<'a> Program<'a> {
         if !is_ours {
             return Err(format!("The {name} program {path} can't be put into a job, so it was ended. {problem}"));
         }
+        Ok(program)
+    }
+
+    /// Runs the program to its end, and gives what it printed and what it used.
+    pub fn run(windows: &'a Windows, name: &'a str, path: &str, arguments: &[&str]) -> Result<(String, Usage), String> {
+        let kernel = windows.kernel;
+        // SECURITY_ATTRIBUTES: its size, no descriptor, and that a started program gets the handle too.
+        let inherited = [24u64, 0, 1];
+        let mut ends = [0usize; 2];
+        let is_made = unsafe {
+            kernel.get("CreatePipe").call(&[
+                ends.as_mut_ptr() as usize, ends.as_mut_ptr() as usize + 8, inherited.as_ptr() as usize, 0,
+            ]) as u32 != 0
+                && kernel.get("SetHandleInformation").call(&[ends[0], 1, 0]) as u32 != 0
+        };
+        if !is_made {
+            return Err(format!("Windows gave no pipe for what the {name} program prints. {}", reason(kernel)));
+        }
+        let program = Program::create(windows, name, path, arguments, ends[1]);
+        unsafe { kernel.get("CloseHandle").call(&[ends[1]]) };
+        let mut printed = Vec::new();
+        if program.is_ok() {
+            let (read, mut buffer) = (kernel.get("ReadFile"), [0u8; 4096]);
+            loop {
+                let mut count = [0u32; 1];
+                let is_read = unsafe {
+                    read.call(&[ends[0], buffer.as_mut_ptr() as usize, buffer.len(), count.as_mut_ptr() as usize, 0]) as u32 != 0
+                };
+                if !is_read || count[0] == 0 {
+                    break;
+                }
+                printed.extend_from_slice(&buffer[..count[0] as usize]);
+            }
+        }
+        unsafe { kernel.get("CloseHandle").call(&[ends[0]]) };
+        let program = program?;
+        if !program.has_ended(READING * 1000) {
+            return Err(format!("The {name} program didn't end in {READING} s, so it was ended. Give a smaller folder."));
+        }
+        if program.status() != 0 {
+            return Err(format!("The {name} program ended with status {}. Start it by hand to see why.", program.status()));
+        }
+        let usage = program.usage()?;
+        match String::from_utf8(printed) {
+            Ok(printed) => Ok((printed, usage)),
+            Err(_) => Err(format!("What the {name} program printed is no text.")),
+        }
+    }
+
+    pub fn usage(&self) -> Result<Usage, String> {
+        let kernel = self.windows.kernel;
+        // Four FILETIMEs in steps of 100 ns: start, end, in the kernel, and in the program itself.
+        let mut times = [0u64; 4];
+        let at = times.as_mut_ptr() as usize;
+        let mut cycles = [0u64; 1];
+        // PROCESS_MEMORY_COUNTERS: its size and the page faults, and then the most memory.
+        let mut memory = [0u64; 9];
+        memory[0] = 72;
+        let is_known = unsafe {
+            kernel.get("GetProcessTimes").call(&[self.process, at, at + 8, at + 16, at + 24]) as u32 != 0
+                && kernel.get("QueryProcessCycleTime").call(&[self.process, cycles.as_mut_ptr() as usize]) as u32 != 0
+                && kernel.get("K32GetProcessMemoryInfo").call(&[self.process, memory.as_mut_ptr() as usize, 72]) as u32 != 0
+        };
+        if !is_known {
+            return Err(format!("Windows doesn't say what the {} program used. {}", self.name, reason(kernel)));
+        }
+        Ok(Usage {
+            cpu: (times[2] + times[3]) / 10,
+            cycles: cycles[0],
+            peak: memory[1],
+            wall: if times[1] > times[0] { (times[1] - times[0]) / 10 } else { 0 },
+        })
+    }
+
+    /// Moves the mouse between two points so many times, and gives the program time to draw after each.
+    pub fn move_between(&self, one: (usize, usize), other: (usize, usize), times: usize) -> Result<(), String> {
+        self.check()?;
+        let post = self.windows.user.get("PostMessageW");
+        for i in 0..times {
+            let (x, y) = if i % 2 == 0 { one } else { other };
+            unsafe { post.call(&[self.window, WM_MOUSEMOVE, 0, y << 16 | x]) };
+            std::thread::sleep(Duration::from_millis(BETWEEN_MOVES));
+        }
+        self.check()
+    }
+
+    /// Starts the program on the folder and waits for its window.
+    pub fn start(windows: &'a Windows, name: &'a str, path: &str, folder: &str) -> Result<Program<'a>, String> {
+        let mut program = Program::create(windows, name, path, &[folder], 0)?;
         let start = Instant::now();
         while program.window == 0 {
             if program.has_ended(50) {

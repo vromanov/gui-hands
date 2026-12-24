@@ -1,0 +1,174 @@
+//! Runs two versions of the disk map on the same work, in turns, and prints the time and the memory of each.
+//!
+//! bench OLD.exe NEW.exe FOLDER [RUNS]
+//!
+//! It ends with 0 if both gave the same answers, with 1 if they differ, and with 2 if it could not measure them.
+//!
+//! The summary of the times is in the crate `measure`, with a proof. The rest only talks to Windows and has none.
+
+#![dialect(Rust)]
+#![targets("x86_64-windows")]
+
+use driver::{Program, Usage, Windows};
+use measure::{Summary, summary};
+use std::process::ExitCode;
+
+const RUNS: usize = 7;
+
+/// How many times the mouse goes from one tile to another one. Each time the whole window is drawn.
+const FRAMES: usize = 200;
+
+/// With 3 runs two equal programs differed by a fifth.
+const FRAME_RUNS: usize = 5;
+
+/// What was measured of one program, with an item for each run.
+struct Times {
+    name: &'static str,
+    path: String,
+    /// All that it printed but the times.
+    answers: Vec<String>,
+    wall: Vec<u64>,
+    /// What the program itself says that reading took.
+    reading: Vec<u64>,
+    cpu: Vec<u64>,
+    peak: Vec<u64>,
+    /// In cycles: Windows counts the time of a processor in steps of 15.6 ms, which is longer than a frame.
+    frame: Vec<u64>,
+    window_peak: Vec<u64>,
+}
+
+impl Times {
+    fn new(name: &'static str, path: &str) -> Times {
+        Times {
+            name,
+            path: String::from(path),
+            answers: Vec::new(),
+            wall: Vec::new(),
+            reading: Vec::new(),
+            cpu: Vec::new(),
+            peak: Vec::new(),
+            frame: Vec::new(),
+            window_peak: Vec::new(),
+        }
+    }
+
+    fn scan(&mut self, windows: &Windows, folder: &str) -> Result<(), String> {
+        let (printed, usage) = Program::run(windows, self.name, &self.path, &["--scan", folder])?;
+        let mut answer = String::new();
+        let mut reading = None;
+        for line in printed.lines() {
+            match line.split_once(' ') {
+                Some((key, value)) if key == "scan_us" => reading = value.parse::<u64>().ok(),
+                Some((key, _)) if key.ends_with("_us") => {}
+                _ => {
+                    answer.push_str(line);
+                    answer.push_str(", ");
+                }
+            }
+        }
+        let Some(reading) = reading else {
+            return Err(format!("The {} program printed no scan_us. It has to know --scan FOLDER.", self.name));
+        };
+        self.answers.push(String::from(answer.trim_end_matches(", ")));
+        self.reading.push(reading);
+        self.wall.push(usage.wall);
+        self.cpu.push(usage.cpu);
+        self.peak.push(usage.peak);
+        Ok(())
+    }
+
+    fn frames(&mut self, windows: &Windows, folder: &str) -> Result<(), String> {
+        let program = Program::start(windows, self.name, &self.path, folder)?;
+        program.resize(1280, 800)?;
+        program.settled()?;
+        let before: Usage = program.usage()?;
+        program.move_between((300, 400), (900, 300), FRAMES)?;
+        let after = program.usage()?;
+        program.close()?;
+        self.frame.push((after.cycles - before.cycles) / FRAMES as u64);
+        self.window_peak.push(after.peak);
+        Ok(())
+    }
+}
+
+/// `part` of a unit with one decimal, such as 12.3.
+fn tenths(number: u64, part: u64) -> String {
+    format!("{}.{}", number / part, number % part * 10 / part)
+}
+
+fn row(what: &str, unit: &str, part: u64, old: &mut [u64], new: &mut [u64]) {
+    let cell = |it: Summary| {
+        format!("{:>9}  {:<17}", tenths(it.middle, part), format!("{}..{}", tenths(it.least, part), tenths(it.most, part)))
+    };
+    let (old, new) = (summary(old), summary(new));
+    let change = if old.middle == 0 { String::new() } else { format!("{:>4}%", new.middle * 100 / old.middle) };
+    println!("{:<30}{}{}{change}", format!("{what}, {unit}"), cell(old), cell(new));
+}
+
+/// Measures both, and says whether they gave the same answers.
+fn measure(old: &str, new: &str, folder: &str, runs: usize) -> Result<bool, String> {
+    let windows = Windows::open()?;
+    let folder = windows.folder(folder)?;
+    let (mut old, mut new) = (Times::new("old", old), Times::new("new", new));
+    // The first run fills Windows' cache and is not counted.
+    Program::run(&windows, "new", &new.path, &["--scan", &folder])?;
+    for run in 0..runs {
+        // Each goes first in half of the runs.
+        if run % 2 == 0 {
+            old.scan(&windows, &folder)?;
+            new.scan(&windows, &folder)?;
+        } else {
+            new.scan(&windows, &folder)?;
+            old.scan(&windows, &folder)?;
+        }
+    }
+    for run in 0..FRAME_RUNS {
+        if run % 2 == 0 {
+            old.frames(&windows, &folder)?;
+            new.frames(&windows, &folder)?;
+        } else {
+            new.frames(&windows, &folder)?;
+            old.frames(&windows, &folder)?;
+        }
+    }
+    println!("{folder}, {runs} runs of each in turns, and {FRAME_RUNS} with {FRAMES} frames. The middle, and the least..the most:");
+    println!("{:<30}{:>9}  {:<17}{:>9}  {:<17} new/old", "", "old", "", "new", "");
+    row("reading the disk", "ms", 1000, &mut old.reading, &mut new.reading);
+    row("start to end with --scan", "ms", 1000, &mut old.wall, &mut new.wall);
+    row("all processors with --scan", "ms", 1000, &mut old.cpu, &mut new.cpu);
+    row("most memory with --scan", "MB", 1 << 20, &mut old.peak, &mut new.peak);
+    row("a frame", "million cycles", 1000000, &mut old.frame, &mut new.frame);
+    row("most memory with a window", "MB", 1 << 20, &mut old.window_peak, &mut new.window_peak);
+    let first = &old.answers[0];
+    for times in [&old, &new] {
+        for answer in &times.answers {
+            if answer != first {
+                println!("DIFFERENT ANSWERS. The {} program: {answer}. The first run of the old one: {first}.", times.name);
+                println!("If something changed in the folder meanwhile, try one that nobody uses.");
+                return Ok(false);
+            }
+        }
+    }
+    println!("All answers are the same: {first}");
+    Ok(true)
+}
+
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    let runs = match words.get(3) {
+        Some(runs) => runs.parse::<usize>().unwrap_or(0),
+        None => RUNS,
+    };
+    if words.len() < 3 || runs == 0 {
+        eprintln!("usage: bench OLD.exe NEW.exe FOLDER [RUNS]");
+        return ExitCode::from(2);
+    }
+    match measure(&words[0], &words[1], &words[2], runs) {
+        Ok(true) => ExitCode::from(0),
+        Ok(false) => ExitCode::from(1),
+        Err(problem) => {
+            eprintln!("{problem}");
+            ExitCode::from(2)
+        }
+    }
+}
