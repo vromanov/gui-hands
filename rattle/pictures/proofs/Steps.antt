@@ -1,0 +1,161 @@
+-- One more pixel: what is true of the first `i` becomes true of the first `i + 1`.
+from Prim.Native.Nat use ℕ, zero, suc, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌
+from Rattle.pictures.specs use BoxSoFar, CountsColours, Differs, Holds, HoldsAll, Listed, Marked, Occurs, Once, TableSoFar, Within,
+  body, colour, header
+from Rattle.pictures.types use Area
+from native.List use get_elem?, length
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌≡◌
+
+before_or_at : (j i : ℕ) → j < i + 1 → (j < i) ⊎ (j ≡ i)
+before_or_at j i before = omega
+
+pub alike : (one other : List ℕ) (i p q : ℕ) → get_elem? one i ≡ some p → get_elem? other i ≡ some q
+  → colour p ≡ colour q → Differs one other i → ⊥
+alike one other i p q at_p at_q same (r, s, at_r, at_s, unlike) =
+  let left : p ≡ r = grind only (at_p, at_r) in
+  let right : q ≡ s = grind only (at_q, at_s) in
+  unlike (grind only (left, right, same))
+
+pub box_stays : (width : ℕ) (one other : List ℕ) (i : ℕ) (found : Option Area) → BoxSoFar width one other i found
+  → (Differs one other i → ⊥) → BoxSoFar width one other (i + 1) found
+box_stays width one other i found (nowhere, somewhere, holds, smallest) same = (
+    (λ is j before at_j. elim (before_or_at j i before) [
+        | inl lt ↦ nowhere is j lt at_j
+        | inr eq ↦ same (subst (λ k. Differs one other k) eq at_j)
+      ]),
+    somewhere,
+    (λ area is j before at_j. elim (before_or_at j i before) [
+        | inl lt ↦ holds area is j lt at_j
+        | inr eq ↦ absurd (same (subst (λ k. Differs one other k) eq at_j))
+      ]),
+    (λ area any is all. smallest area any is (λ j lt at_j. all j omega at_j))
+  )
+
+wider : (inner outer : Area) (x y : ℕ) → Within inner outer → Holds inner x y → Holds outer x y
+wider inner outer x y (a, b, c, d) (e, f, g, h) = (omega, omega, omega, omega)
+
+pub box_grows : (width : ℕ) (one other : List ℕ) (i : ℕ) (found : Option Area) (new : Area)
+  → BoxSoFar width one other i found → Differs one other i
+  → Holds new (i % width) (i / width)
+  → ((old : Area) → found ≡ some old → Within old new)
+  → ((any : Area) → ((old : Area) → found ≡ some old → Within old any) → Holds any (i % width) (i / width) → Within new any)
+  → BoxSoFar width one other (i + 1) (some new)
+box_grows width one other i found new (nowhere, somewhere, holds, smallest) at_i has_point has_old least = (
+    (λ is. absurd (grind only is)),
+    (λ _ _. (i, at_i)),
+    (λ area is j before at_j.
+      let same : new ≡ area = grind only is in
+      subst (λ it. Holds it (j % width) (j / width)) same (elim (before_or_at j i before) [
+        | inl lt ↦ earlier found nowhere holds has_old j lt at_j
+        | inr eq ↦ subst (λ k. Holds new (k % width) (k / width)) (sym eq) has_point
+      ])),
+    (λ area any is all.
+      let same : new ≡ area = grind only is in
+      subst (λ it. Within it any) same
+        (least any (λ old was. smallest old any was (λ j lt at_j. all j omega at_j)) (all i omega at_i)))
+  )
+  where
+    earlier : (it : Option Area) → (it ≡ none → (j : ℕ) → j < i → Differs one other j → ⊥)
+      → ((area : Area) → it ≡ some area → HoldsAll width one other i area)
+      → ((old : Area) → it ≡ some old → Within old new)
+      → (j : ℕ) → j < i → Differs one other j → Holds new (j % width) (j / width)
+    earlier none nowhere_yet _ _ j lt at_j = absurd (nowhere_yet refl j lt at_j)
+    earlier (some old) _ all within j lt at_j =
+      wider old new (j % width) (j / width) (within old refl) (all old refl j lt at_j)
+
+later : (pixels : List ℕ) (i c : ℕ) → Occurs pixels i c → Occurs pixels (i + 1) c
+later pixels i c (j, p, lt, at_j, is) = (j, p, omega, at_j, is)
+
+known_colour : (pixels : List ℕ) (i p count : ℕ) (old new : List ℕ) → get_elem? pixels i ≡ some p
+  → TableSoFar pixels i count old → Marked old (colour p)
+  → ((c : ℕ) → Marked old c → Marked new c) → ((c : ℕ) → Marked new c → (c ≡ colour p) ⊎ Marked old c)
+  → TableSoFar pixels (i + 1) count new
+known_colour pixels i p count old new at_i ((items, long, once, all, each), marks, has) was kept only =
+  let back : (c : ℕ) → Occurs pixels (i + 1) c → Occurs pixels i c =
+    λ c (j, q, before, at_j, is). elim (before_or_at j i before) [
+      | inl lt ↦ (j, q, lt, at_j, is)
+      | inr eq ↦
+        let same : colour p ≡ c = grind only (at_i, at_j, eq, is) in
+        subst (λ it. Occurs pixels i it) same (marks (colour p) was)
+    ] in
+  ( (items, long, once, (λ c it. later pixels i c (all c it)), (λ c it. each c (back c it))),
+    (λ c it. elim (only c it) [
+      | inl eq ↦ (i, p, omega, at_i, sym eq)
+      | inr before ↦ later pixels i c (marks c before)
+    ]),
+    (λ c it. kept c (has c (back c it))) )
+
+once_more : (items : List ℕ) (c : ℕ) → Once items → (Listed items c → ⊥) → Once (c ∷ items)
+once_more items c once fresh zero zero d _ _ = refl
+once_more items c once fresh zero (suc j) d at_i at_j =
+  let same : c ≡ d = grind only at_i in absurd (fresh (j, subst (λ it. get_elem? items j ≡ some it) (sym same) at_j))
+once_more items c once fresh (suc i) zero d at_i at_j =
+  let same : c ≡ d = grind only at_j in absurd (fresh (i, subst (λ it. get_elem? items i ≡ some it) (sym same) at_i))
+once_more items c once fresh (suc i) (suc j) d at_i at_j =
+  let same : i ≡ j = once i j d at_i at_j in omega
+
+new_colour : (pixels : List ℕ) (i p count : ℕ) (old new : List ℕ) → get_elem? pixels i ≡ some p
+  → TableSoFar pixels i count old → (Marked old (colour p) → ⊥) → Marked new (colour p)
+  → ((c : ℕ) → Marked old c → Marked new c) → ((c : ℕ) → Marked new c → (c ≡ colour p) ⊎ Marked old c)
+  → TableSoFar pixels (i + 1) (count + 1) new
+new_colour pixels i p count old new at_i ((items, long, once, all, each), marks, has) fresh now kept only =
+  let split : (c : ℕ) → Occurs pixels (i + 1) c → Occurs pixels i c ⊎ (colour p ≡ c) =
+    λ c (j, q, before, at_j, is). elim (before_or_at j i before) [
+      | inl lt ↦ inl (j, q, lt, at_j, is)
+      | inr eq ↦ inr (grind only (at_i, at_j, eq, is))
+    ] in
+  ( ( colour p ∷ items, omega long, once_more items (colour p) once (λ it. fresh (has (colour p) (all (colour p) it))),
+      listed, (λ c it. elim (split c it) [
+        | inl before ↦ let (k, at_k) = each c before in (suc k, at_k)
+        | inr eq ↦ subst (λ it. Listed (colour p ∷ items) it) eq (0, refl)
+      ]) ),
+    (λ c it. elim (only c it) [
+      | inl eq ↦ (i, p, omega, at_i, sym eq)
+      | inr before ↦ later pixels i c (marks c before)
+    ]),
+    (λ c it. elim (split c it) [
+      | inl before ↦ kept c (has c before)
+      | inr eq ↦ subst (λ it. Marked new it) eq now
+    ]) )
+  where
+    listed : (c : ℕ) → Listed (colour p ∷ items) c → Occurs pixels (i + 1) c
+    listed c (zero, at_k) = (i, p, omega, at_i, grind only at_k)
+    listed c (suc k, at_k) = later pixels i c (all c (k, at_k))
+
+length-body : (pixels : List ℕ) → length (body pixels) ≡ 4 * length pixels
+length-body [] = refl
+length-body (_ ∷ rest) = omega (length-body rest)
+
+pub length-file : (width height : ℕ) (pixels : List ℕ) → length (header width height ++ body pixels) ≡ 54 + 4 * length pixels
+length-file width height pixels = omega (length-body pixels)
+
+pub same_or_not : (a b : ℕ) → (a ≡ b) ⊎ (a ≡ b → ⊥)
+same_or_not a b = omega
+
+pub nothing_yet : (pixels words : List ℕ) → ((c : ℕ) → Marked words c → ⊥) → TableSoFar pixels 0 0 words
+nothing_yet pixels words empty =
+  ( ([], refl, (λ i j c at_i _. absurd (grind only at_i)), (λ c (i, at_i). absurd (grind only at_i)),
+      (λ c (i, p, before, _, _). absurd omega)),
+    (λ c it. absurd (empty c it)),
+    (λ c (i, p, before, _, _). absurd omega) )
+
+pub table_stays : (pixels : List ℕ) (i p count c : ℕ) (old new : List ℕ) → get_elem? pixels i ≡ some p
+  → c ≡ colour p → TableSoFar pixels i count old → Marked old c
+  → ((d : ℕ) → Marked old d → Marked new d) → ((d : ℕ) → Marked new d → (d ≡ c) ⊎ Marked old d)
+  → TableSoFar pixels (i + 1) count new
+table_stays pixels i p count c old new at_i is so_far =
+  subst (λ it. Marked old it → ((d : ℕ) → Marked old d → Marked new d)
+      → ((d : ℕ) → Marked new d → (d ≡ it) ⊎ Marked old d) → TableSoFar pixels (i + 1) count new)
+    (sym is) (known_colour pixels i p count old new at_i so_far)
+
+pub table_grows : (pixels : List ℕ) (i p count c : ℕ) (old new : List ℕ) → get_elem? pixels i ≡ some p
+  → c ≡ colour p → TableSoFar pixels i count old → (Marked old c → ⊥) → Marked new c
+  → ((d : ℕ) → Marked old d → Marked new d) → ((d : ℕ) → Marked new d → (d ≡ c) ⊎ Marked old d)
+  → TableSoFar pixels (i + 1) (count + 1) new
+table_grows pixels i p count c old new at_i is so_far =
+  subst (λ it. (Marked old it → ⊥) → Marked new it → ((d : ℕ) → Marked old d → Marked new d)
+      → ((d : ℕ) → Marked new d → (d ≡ it) ⊎ Marked old d) → TableSoFar pixels (i + 1) (count + 1) new)
+    (sym is) (new_colour pixels i p count old new at_i so_far)

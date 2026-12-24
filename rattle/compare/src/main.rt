@@ -1,0 +1,97 @@
+//! Opens two programs on a folder, does the same clicks in each, and compares the pictures of their windows pixel by pixel.
+//!
+//! compare REFERENCE.exe NEW.exe FOLDER
+//!
+//! It saves the pictures beside itself, such as 1-whole-reference.bmp and 1-whole-new.bmp.
+//! It ends with 0 if all pictures are the same, with 1 if some differ, and with 2 if it could not compare them.
+//!
+//! What decides is in the crate `pictures`, with proofs. This part only talks to Windows and has none, so it is in the
+//! dialect that checks each index and each sum while it runs.
+
+#![dialect(Rust)]
+#![targets("x86_64-windows")]
+
+mod program;
+
+use pictures::{Difference, Picture, Table};
+use program::{Program, Windows};
+use std::process::ExitCode;
+
+const WM_MOUSEMOVE: usize = 0x200;
+const WM_LBUTTONDOWN: usize = 0x201;
+const WM_RBUTTONDOWN: usize = 0x204;
+
+const NAMES: [&str; 6] = ["1-whole", "2-hover", "3-opened", "4-deeper", "5-back", "6-smaller"];
+
+/// Starts a program, does all steps, closes it, and gives a picture for each of `NAMES`.
+fn session(windows: &Windows, name: &str, path: &str, folder: &str) -> Result<Vec<Picture>, String> {
+    let program = Program::start(windows, name, path, folder)?;
+    let mut pictures = Vec::new();
+    program.resize(1280, 800)?;
+    pictures.push(program.settled()?);
+    program.send(WM_MOUSEMOVE, 300, 400)?;
+    pictures.push(program.picture()?);
+    program.send(WM_LBUTTONDOWN, 300, 400)?;
+    pictures.push(program.picture()?);
+    program.send(WM_LBUTTONDOWN, 300, 400)?;
+    pictures.push(program.picture()?);
+    program.send(WM_RBUTTONDOWN, 10, 300)?;
+    pictures.push(program.picture()?);
+    program.resize(900, 600)?;
+    pictures.push(program.picture()?);
+    let status = program.close()?;
+    println!("{name}: closed with status {status}");
+    Ok(pictures)
+}
+
+/// Compares the two programs, and says how many pictures differ.
+fn compare(reference: &str, new: &str, folder: &str) -> Result<usize, String> {
+    let windows = Windows::open()?;
+    let folder = windows.folder(folder)?;
+    let out = windows.own_folder()?;
+    let old = session(&windows, "reference", reference, &folder)?;
+    let new = session(&windows, "new", new, &folder)?;
+    let mut table = Table::new();
+    let mut different = 0;
+    for i in 0..NAMES.len() {
+        let name = NAMES[i];
+        windows.save(&format!("{out}\\{name}-reference.bmp"), &old[i].bmp())?;
+        windows.save(&format!("{out}\\{name}-new.bmp"), &new[i].bmp())?;
+        let answer = match old[i].compare(&new[i]) {
+            Difference::Same => String::from("the same"),
+            Difference::Size => {
+                different += 1;
+                format!("DIFFERENT in size: the new one is {} x {}", new[i].width(), new[i].height())
+            }
+            Difference::Inside(area) => {
+                different += 1;
+                format!("DIFFERENT in ({}, {}, {}, {})", area.left, area.top, area.right, area.bottom)
+            }
+        };
+        println!("{name}: {} x {}, {} colours, {answer}", old[i].width(), old[i].height(), old[i].colours(&mut table));
+    }
+    if different == 0 {
+        println!("All {} pictures are the same. They are in {out}", NAMES.len());
+    } else {
+        println!("{different} of {} pictures differ. (left, top, right, bottom) is the smallest box around what differs.", NAMES.len());
+        println!("Look at the pairs NAME-reference.bmp and NAME-new.bmp in {out}");
+    }
+    Ok(different)
+}
+
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if words.len() != 3 {
+        eprintln!("usage: compare REFERENCE.exe NEW.exe FOLDER");
+        eprintln!("Opens both programs on the folder, does the same clicks in each, and compares the pictures of their windows.");
+        return ExitCode::from(2);
+    }
+    match compare(&words[0], &words[1], &words[2]) {
+        Ok(0) => ExitCode::from(0),
+        Ok(_) => ExitCode::from(1),
+        Err(error) => {
+            eprintln!("The comparison stopped. {error}");
+            ExitCode::from(2)
+        }
+    }
+}

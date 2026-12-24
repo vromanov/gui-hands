@@ -1,0 +1,32 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from Rattle.pictures.crate.given use impl-Picture-bmp-given, impl-Picture-colours-given, impl-Picture-compare-given
+from Rattle.pictures.specs use BoxSoFar, TableSoFar, body, header
+from native.List use length
+from std.List use ◌++◌
+from std.Path use ◌≡◌
+
+-- `found` is right for the pixels before `i`.
+abbrev pub impl-Picture-compare {𝓁} : impl-Picture-compare-given {𝓁, _}
+impl-Picture-compare = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.pixels)
+    × BoxSoFar now.width now.self.now.pixels now.other.now.pixels now.i now.found;
+  loop-i-measure = λ now. length now.self.pixels - now.i;
+}
+
+-- `count` and the table are right for the pixels before `i`.
+abbrev pub impl-Picture-colours {𝓁} : impl-Picture-colours-given {𝓁, _}
+impl-Picture-colours = record {
+  loop-i = λ now. (now.i ≤ length now.self.now.pixels) × (now.count ≤ now.i)
+    × TableSoFar now.self.now.pixels now.i now.count now.table.old.words;
+  loop-i-measure = λ now. length now.self.pixels - now.i;
+}
+
+-- What is written and what is left make the file.
+abbrev pub impl-Picture-bmp {𝓁} : impl-Picture-bmp-given {𝓁, _}
+impl-Picture-bmp = record {
+  loop-pixel = λ now.
+    now.file ++ body now.pixel-iterator ≡ header now.self.now.width now.self.now.height ++ body now.self.now.pixels;
+}

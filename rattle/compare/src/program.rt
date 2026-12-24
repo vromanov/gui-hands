@@ -1,0 +1,325 @@
+//! A program that this one started, and Windows' functions for it.
+
+use pictures::Picture;
+use std::time::{Duration, Instant};
+use windows::{Function, Library, last_error, text, wide};
+
+const WM_CLOSE: usize = 0x10;
+/// The limits in seconds: until there is a window, until the picture stays the same, until a closed program ends.
+const OPENING: u64 = 10;
+const READING: u64 = 90;
+const CLOSING: u64 = 10;
+/// SWP_NOZORDER | SWP_NOACTIVATE.
+const QUIETLY: usize = 0x14;
+/// PW_CLIENTONLY | PW_RENDERFULLCONTENT: the inside only, as it is on the screen.
+const INSIDE: usize = 3;
+/// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK. What a started program starts itself is not ours.
+const ENDS_WITH_US: u64 = 0x3000;
+const CREATE_SUSPENDED: usize = 4;
+const DIRECTORY: u32 = 0x10;
+const INVALID: u32 = 0xffffffff;
+
+/// Windows' functions, found once, and the job that the started programs belong to.
+pub struct Windows {
+    kernel: Library,
+    user: Library,
+    gdi: Library,
+    wait: Function,
+    /// When this program ends for any reason, Windows closes its job and ends the programs in it.
+    job: usize,
+}
+
+/// What Windows says about the last call that failed.
+fn reason(kernel: Library) -> String {
+    let error = last_error();
+    let mut buffer = [0u16; 512];
+    // FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS | FORMAT_MESSAGE_MAX_WIDTH_MASK, so it is one line.
+    unsafe {
+        kernel.get("FormatMessageW").call(&[0x12ff, 0, error as usize, 0, buffer.as_mut_ptr() as usize, buffer.len(), 0])
+    };
+    format!("Windows says: {} (error {error})", text(&buffer).trim_end())
+}
+
+impl Windows {
+    pub fn open() -> Result<Windows, String> {
+        let load = |name: &str| match Library::load(name) {
+            Some(library) => Ok(library),
+            None => Err(format!("Windows can't load {name}.")),
+        };
+        let (kernel, user, gdi) = (load("kernel32.dll")?, load("user32.dll")?, load("gdi32.dll")?);
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION. The limits' flags come after two numbers of 64 bits.
+        let mut limits = [0u64; 18];
+        limits[2] = ENDS_WITH_US;
+        unsafe {
+            if let Some(aware) = user.function("SetProcessDpiAwarenessContext") {
+                aware.call(&[-4isize as usize]);
+            }
+            let job = kernel.get("CreateJobObjectW").call(&[0, 0]);
+            let is_set = job != 0
+                && kernel.get("SetInformationJobObject").call(&[job, 9, limits.as_ptr() as usize, 144]) as u32 != 0;
+            if !is_set {
+                return Err(format!("Windows gave no job object, which ends the programs in any case. {}", reason(kernel)));
+            }
+            Ok(Windows { kernel, user, gdi, wait: kernel.get("WaitForSingleObject"), job })
+        }
+    }
+
+    /// The whole path of a file or a folder.
+    fn whole_path(&self, path: &str) -> Result<String, String> {
+        let mut buffer = [0u16; 1024];
+        let path_units = wide(path);
+        let length = unsafe {
+            self.kernel.get("GetFullPathNameW")
+                .call(&[path_units.as_ptr() as usize, buffer.len(), buffer.as_mut_ptr() as usize, 0])
+        } as u32 as usize;
+        if length == 0 || length >= buffer.len() {
+            return Err(format!("\"{path}\" is no path that this program can use. Give one with less than 1024 characters."));
+        }
+        Ok(text(&buffer))
+    }
+
+    /// The whole path of a folder, which has to be there.
+    pub fn folder(&self, path: &str) -> Result<String, String> {
+        let whole = self.whole_path(path)?;
+        let units = wide(&whole);
+        let attributes = unsafe { self.kernel.get("GetFileAttributesW").call(&[units.as_ptr() as usize]) } as u32;
+        if attributes == INVALID || attributes & DIRECTORY == 0 {
+            return Err(format!("There is no folder {whole}. Give a folder that exists as the third argument."));
+        }
+        Ok(whole)
+    }
+
+    /// The folder of this program, where it saves the pictures.
+    pub fn own_folder(&self) -> Result<String, String> {
+        let mut buffer = [0u16; 1024];
+        let length = unsafe {
+            self.kernel.get("GetModuleFileNameW").call(&[0, buffer.as_mut_ptr() as usize, buffer.len()])
+        } as u32 as usize;
+        if length == 0 || length >= buffer.len() {
+            return Err(String::from("The path of compare.exe is too long. Move it to a folder with a shorter path."));
+        }
+        let whole = text(&buffer);
+        match whole.rfind('\\') {
+            Some(end) => Ok(String::from(&whole[..end])),
+            None => Ok(whole),
+        }
+    }
+
+    pub fn save(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
+        match std::fs::write(path, bytes) {
+            Ok(()) => Ok(()),
+            Err(error) => Err(format!("{path} can't be written: {error}. Close the program that has it open, and try again.")),
+        }
+    }
+}
+
+/// A command line of a program and one argument. Backslashes before the last quote are doubled, or they would hide it.
+fn command_line(program: &str, argument: &str) -> Vec<u16> {
+    let ends = argument.len() - argument.trim_end_matches('\\').len();
+    let mut line = format!("\"{program}\" \"{argument}");
+    for _ in 0..ends {
+        line.push('\\');
+    }
+    line.push('"');
+    wide(&line)
+}
+
+/// A started program. It is ended when this value goes away.
+pub struct Program<'a> {
+    windows: &'a Windows,
+    name: &'a str,
+    process: usize,
+    id: u32,
+    window: usize,
+}
+
+impl Drop for Program<'_> {
+    fn drop(&mut self) {
+        let kernel = self.windows.kernel;
+        unsafe {
+            if !self.has_ended(0) {
+                kernel.get("TerminateProcess").call(&[self.process, 1]);
+                self.has_ended(CLOSING * 1000);
+            }
+            kernel.get("CloseHandle").call(&[self.process]);
+        }
+    }
+}
+
+impl<'a> Program<'a> {
+    /// Starts the program on the folder and waits for its window.
+    pub fn start(windows: &'a Windows, name: &'a str, path: &str, folder: &str) -> Result<Program<'a>, String> {
+        let kernel = windows.kernel;
+        let path = windows.whole_path(path)?;
+        let (application, mut command) = (wide(&path), command_line(&path, folder));
+        // STARTUPINFOW, whose first field is its size, and PROCESS_INFORMATION: two handles, then two numbers of 32 bits.
+        let mut startup = [0u64; 13];
+        startup[0] = 104;
+        let mut started = [0u64; 3];
+        let is_started = unsafe {
+            kernel.get("CreateProcessW").call(&[
+                application.as_ptr() as usize, command.as_mut_ptr() as usize, 0, 0, 0, CREATE_SUSPENDED, 0, 0,
+                startup.as_mut_ptr() as usize, started.as_mut_ptr() as usize,
+            ])
+        } as u32 != 0;
+        if !is_started {
+            return Err(format!("The {name} program {path} didn't start. {} Give the path of a program with a window.", reason(kernel)));
+        }
+        let mut program = Program { windows, name, process: started[0] as usize, id: started[2] as u32, window: 0 };
+        let thread = started[1] as usize;
+        // It waits until it is in the job, so there is no moment in which it could outlive this program.
+        let is_ours = unsafe { kernel.get("AssignProcessToJobObject").call(&[windows.job, program.process]) } as u32 != 0;
+        let problem = if is_ours { String::new() } else { reason(kernel) };
+        unsafe {
+            if is_ours {
+                kernel.get("ResumeThread").call(&[thread]);
+            }
+            kernel.get("CloseHandle").call(&[thread]);
+        }
+        if !is_ours {
+            return Err(format!("The {name} program {path} can't be put into a job, so it was ended. {problem}"));
+        }
+        let start = Instant::now();
+        while program.window == 0 {
+            if program.has_ended(50) {
+                return Err(format!(
+                    "The {name} program {path} ended with status {} and opened no window. Start it by hand to see why.", program.status()
+                ));
+            }
+            if start.elapsed() > Duration::from_secs(OPENING) {
+                return Err(format!("The {name} program {path} opened no window in {OPENING} s, so it was ended."));
+            }
+            program.window = program.find_window();
+        }
+        Ok(program)
+    }
+
+    /// Its first visible window, or 0.
+    fn find_window(&self) -> usize {
+        let user = self.windows.user;
+        let (next, owner_of, is_visible) =
+            (user.get("FindWindowExW"), user.get("GetWindowThreadProcessId"), user.get("IsWindowVisible"));
+        let mut window = 0;
+        // While windows come and go, the walk can turn in a circle. So it has an end, and the caller tries again.
+        for _ in 0..100000 {
+            let mut owner = [0u32; 1];
+            unsafe {
+                window = next.call(&[0, window, 0, 0]);
+                if window == 0 {
+                    return 0;
+                }
+                owner_of.call(&[window, owner.as_mut_ptr() as usize]);
+                if owner[0] == self.id && is_visible.call(&[window]) as u32 != 0 {
+                    return window;
+                }
+            }
+        }
+        0
+    }
+
+    fn has_ended(&self, milliseconds: u64) -> bool {
+        unsafe { self.windows.wait.call(&[self.process, milliseconds as usize]) as u32 == 0 }
+    }
+
+    fn status(&self) -> u32 {
+        let mut code = [0u32; 1];
+        unsafe { self.windows.kernel.get("GetExitCodeProcess").call(&[self.process, code.as_mut_ptr() as usize]) };
+        code[0]
+    }
+
+    /// An error if the window can't be used any more, with the reason.
+    fn check(&self) -> Result<(), String> {
+        let name = self.name;
+        if self.has_ended(0) {
+            return Err(format!("The {name} program ended in the middle, with status {}. Do the same clicks by hand to see why.", self.status()));
+        }
+        let mut answer = [0usize; 1];
+        // WM_NULL with SMTO_ABORTIFHUNG: it does nothing, and shows whether the program still takes messages.
+        let answers = unsafe {
+            self.windows.user.get("SendMessageTimeoutW").call(&[self.window, 0, 0, 0, 2, 10000, answer.as_mut_ptr() as usize])
+        };
+        if answers == 0 {
+            return Err(format!("The window of the {name} program is gone or doesn't answer, so the program was ended."));
+        }
+        Ok(())
+    }
+
+    pub fn resize(&self, width: usize, height: usize) -> Result<(), String> {
+        self.check()?;
+        unsafe { self.windows.user.get("SetWindowPos").call(&[self.window, 0, 80, 80, width, height, QUIETLY]) };
+        std::thread::sleep(Duration::from_millis(500));
+        Ok(())
+    }
+
+    /// Sends a message of the mouse at a point, and gives the program time to draw.
+    pub fn send(&self, message: usize, x: usize, y: usize) -> Result<(), String> {
+        self.check()?;
+        unsafe { self.windows.user.get("PostMessageW").call(&[self.window, message, 0, y << 16 | x]) };
+        std::thread::sleep(Duration::from_millis(400));
+        Ok(())
+    }
+
+    /// The inside of the window, as it is now.
+    pub fn picture(&self) -> Result<Picture, String> {
+        self.check()?;
+        let (user, gdi) = (self.windows.user, self.windows.gdi);
+        let mut rect = [0i32; 4];
+        unsafe { user.get("GetClientRect").call(&[self.window, rect.as_mut_ptr() as usize]) };
+        let (width, height) = (rect[2].max(0) as usize, rect[3].max(0) as usize);
+        let mut pixels = vec![0u32; width * height];
+        // BITMAPINFOHEADER. A height below 0 asks for the rows from the top.
+        let mut header: [i32; 10] = [40, rect[2], -rect[3], 1 | 32 << 16, 0, 0, 0, 0, 0, 0];
+        let is_taken = unsafe {
+            let screen = user.get("GetDC").call(&[0]);
+            let dc = gdi.get("CreateCompatibleDC").call(&[screen]);
+            let bitmap = gdi.get("CreateCompatibleBitmap").call(&[screen, width, height]);
+            let before = gdi.get("SelectObject").call(&[dc, bitmap]);
+            let is_drawn = user.get("PrintWindow").call(&[self.window, dc, INSIDE]) as u32 != 0;
+            gdi.get("SelectObject").call(&[dc, before]);
+            let rows = gdi.get("GetDIBits").call(&[
+                dc, bitmap, 0, height, pixels.as_mut_ptr() as usize, header.as_mut_ptr() as usize, 0,
+            ]) as u32 as usize;
+            gdi.get("DeleteObject").call(&[bitmap]);
+            gdi.get("DeleteDC").call(&[dc]);
+            user.get("ReleaseDC").call(&[0, screen]);
+            is_drawn && rows == height
+        };
+        match Picture::new(width as u32, height as u32, pixels) {
+            Some(picture) if is_taken => Ok(picture),
+            _ => Err(format!(
+                "Windows gave no picture of the {} program's window, which is {width} x {height}. Don't minimize it, and try again.", self.name
+            )),
+        }
+    }
+
+    /// The picture once it has stayed the same for a second. While the program reads the folder, its numbers change.
+    pub fn settled(&self) -> Result<Picture, String> {
+        let start = Instant::now();
+        let mut last = self.picture()?;
+        let mut since = Instant::now();
+        while since.elapsed() < Duration::from_secs(1) {
+            if start.elapsed() > Duration::from_secs(READING) {
+                return Err(format!(
+                    "The window of the {} program still changes after {READING} s, so the program was ended. Give a smaller folder.", self.name
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            let now = self.picture()?;
+            if !matches!(last.compare(&now), pictures::Difference::Same) {
+                last = now;
+                since = Instant::now();
+            }
+        }
+        Ok(last)
+    }
+
+    /// Closes the window as a person does, and gives the program's status.
+    pub fn close(self) -> Result<u32, String> {
+        self.check()?;
+        unsafe { self.windows.user.get("PostMessageW").call(&[self.window, WM_CLOSE, 0, 0]) };
+        if !self.has_ended(CLOSING * 1000) {
+            return Err(format!("The {} program didn't end in {CLOSING} s after its window was closed, so it was ended.", self.name));
+        }
+        Ok(self.status())
+    }
+}

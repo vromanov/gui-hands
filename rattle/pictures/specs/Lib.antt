@@ -1,0 +1,90 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.pictures.types use Area, Picture
+from native.Bits use test_bit
+from native.List use get_elem?, length
+from std.Bool use true
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+
+-- A picture has at least one pixel, one for each point, and a BMP file can say how large it is.
+abbrev pub Fits : ℕ → ℕ → List ℕ → Type 0
+Fits width height pixels =
+  (0 < width) × (0 < height) × (length pixels ≡ width * height) × (width * height ≤ 1073741810)
+
+-- Red, green and blue of a pixel. Its highest byte means nothing.
+abbrev pub colour : ℕ → ℕ
+colour pixel = pixel % 2 ^ 24
+
+-- The point is in the area.
+abbrev pub Holds : Area → ℕ → ℕ → Type 0
+Holds area x y = (area.left ≤ x) × (x < area.right) × (area.top ≤ y) × (y < area.bottom)
+
+-- Every point of `inner` is in `outer`.
+abbrev pub Within : Area → Area → Type 0
+Within inner outer = (outer.left ≤ inner.left) × (inner.right ≤ outer.right)
+  × (outer.top ≤ inner.top) × (inner.bottom ≤ outer.bottom)
+
+-- The pixels at `i` have different colours.
+abbrev pub Differs : List ℕ → List ℕ → ℕ → Type 0
+Differs one other i = (p q : ℕ) × (get_elem? one i ≡ some p) × (get_elem? other i ≡ some q) × (colour p ≡ colour q → ⊥)
+
+-- The area has each of the first `n` pixels that differs. The pixel at `i` is in the column `i % width` and the row `i / width`.
+abbrev pub HoldsAll : ℕ → List ℕ → List ℕ → ℕ → Area → Type 0
+HoldsAll width one other n area = (i : ℕ) → i < n → Differs one other i → Holds area (i % width) (i / width)
+
+abbrev pub SameSize : Picture → Picture → Type 0
+SameSize one other = (one.width ≡ other.width) × (one.height ≡ other.height)
+
+-- The pictures are equally large, and every pixel of one has the colour of that pixel of the other.
+abbrev pub Same : Picture → Picture → Type 0
+Same one other = SameSize one other × ((i p q : ℕ) → get_elem? one.pixels i ≡ some p → get_elem? other.pixels i ≡ some q
+  → colour p ≡ colour q)
+
+-- One of the first `n` pixels has the colour `c`.
+abbrev pub Occurs : List ℕ → ℕ → ℕ → Type 0
+Occurs pixels n c = (i p : ℕ) × (i < n) × (get_elem? pixels i ≡ some p) × (colour p ≡ c)
+
+abbrev pub Listed : List ℕ → ℕ → Type 0
+Listed items c = (i : ℕ) × (get_elem? items i ≡ some c)
+
+-- No item is in the list twice.
+abbrev pub Once : List ℕ → Type 0
+Once items = (i j c : ℕ) → get_elem? items i ≡ some c → get_elem? items j ≡ some c → i ≡ j
+
+-- The first `n` pixels have `count` colours: there is a list of that length with each of their colours, once, and no other.
+abbrev pub CountsColours : List ℕ → ℕ → ℕ → Type 0
+CountsColours pixels n count = (items : List ℕ) × (length items ≡ count) × Once items
+  × ((c : ℕ) → Listed items c → Occurs pixels n c) × ((c : ℕ) → Occurs pixels n c → Listed items c)
+
+-- The bit of the colour `c` is set in the table.
+abbrev pub Marked : List ℕ → ℕ → Type 0
+Marked words c = (word : ℕ) × (get_elem? words (c / 64) ≡ some word) × (test_bit word (c % 64) ≡ true)
+
+-- The four bytes of a number below 2 ^ 32, the lowest first.
+abbrev pub word : ℕ → List ℕ
+word value = value % 256 ∷ value / 256 % 256 ∷ value / 65536 % 256 ∷ value / 16777216 ∷ []
+
+-- The first 54 bytes of a BMP file: "BM", the size of the file, 0, where the pixels begin, the size of the second part of the
+-- header, the width, the height below 0 (rows from the top), 1 plane with 32 bits for each pixel, and six fields that are 0.
+abbrev pub header : ℕ → ℕ → List ℕ
+header width height = 66 ∷ 77 ∷ word (54 + 4 * (width * height)) ++ word 0 ++ word 54 ++ word 40 ++ word width
+  ++ word (2 ^ 32 - height) ++ word (1 + 32 * 65536) ++ word 0 ++ word 0 ++ word 0 ++ word 0 ++ word 0 ++ word 0
+
+-- The pixels as bytes: blue, green, red and 0 for each.
+abbrev pub body : List ℕ → List ℕ
+body [] = []
+body (pixel ∷ rest) = word (colour pixel) ++ body rest
+
+-- `found` is the smallest box around those of the first `n` pixels that differ. There is none if none differs.
+abbrev pub BoxSoFar : ℕ → List ℕ → List ℕ → ℕ → Option Area → Type 0
+BoxSoFar width one other n found =
+  (found ≡ none → (i : ℕ) → i < n → Differs one other i → ⊥)
+  × ((area : Area) → found ≡ some area → (i : ℕ) × Differs one other i)
+  × ((area : Area) → found ≡ some area → HoldsAll width one other n area)
+  × ((area any : Area) → found ≡ some area → HoldsAll width one other n any → Within area any)
+
+-- `count` is right for the first `n` pixels, and the table has just their colours.
+abbrev pub TableSoFar : List ℕ → ℕ → ℕ → List ℕ → Type 0
+TableSoFar pixels n count words = CountsColours pixels n count
+  × ((c : ℕ) → Marked words c → Occurs pixels n c) × ((c : ℕ) → Occurs pixels n c → Marked words c)

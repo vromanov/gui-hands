@@ -1,0 +1,95 @@
+# Deliberate bugs. Each one replaces `old`, which occurs once, with `new`.
+
+[[bug]]
+name = "always_the_same"
+meaning = "a lazy answer: two pictures of one size are always the same"
+old = "        let width = self.width as usize;\n"
+new = "        let width = self.width as usize;\n        if width > 0 {\n            return Difference::Same;\n        }\n"
+
+[[bug]]
+name = "last_pixel_ignored"
+meaning = "a difference in the last pixel is not seen"
+old = """        while i < self.pixels.len() {
+            if colour(self.pixels[i]) != colour(other.pixels[i]) {"""
+new = """        while i + 1 < self.pixels.len() {
+            if colour(self.pixels[i]) != colour(other.pixels[i]) {"""
+
+[[bug]]
+name = "box_of_one_pixel"
+meaning = "the box is only around the last pixel that differs"
+old = "found = Some(grow(found, i % width, i / width));"
+new = "found = Some(grow(None, i % width, i / width));"
+
+[[bug]]
+name = "box_too_large"
+meaning = "the box always begins at the left edge"
+old = "            left: if x < old.left { x } else { old.left },"
+new = "            left: 0,"
+
+[[bug]]
+name = "box_ends_too_early"
+meaning = "the last column that differs is outside the box"
+old = "right: if x < old.right { old.right } else { x + 1 },"
+new = "right: if x < old.right { old.right } else { x },"
+
+[[bug]]
+name = "columns_and_rows_swapped"
+meaning = "the box is mirrored"
+old = "found = Some(grow(found, i % width, i / width));"
+new = "found = Some(grow(found, i / width, i % width));"
+
+[[bug]]
+name = "height_not_compared"
+meaning = "two pictures of different heights are compared, past the end of one"
+old = "        if self.width != other.width || self.height != other.height {"
+new = "        if self.width != other.width {"
+
+[[bug]]
+name = "highest_byte_counts"
+meaning = "pixels that look the same differ, because Windows left something in the unused byte"
+old = "    pixel % 0x1000000"
+new = "    pixel"
+
+[[bug]]
+name = "comparing_copies"
+meaning = "each comparison copies a picture"
+old = "        let mut found: Option<Area> = None;\n"
+new = "        let mut found: Option<Area> = None;\n        let copy = self.pixels.to_vec();\n        if copy.len() == 0 {\n            return Difference::Same;\n        }\n"
+
+[[bug]]
+name = "table_not_cleared"
+meaning = "colours of the picture before are missing in the count"
+old = "        table.clear();\n"
+new = ""
+
+[[bug]]
+name = "mark_forgets"
+meaning = "a new colour wipes out the marks of its 63 neighbours, so they count twice"
+old = "        self.words[place] = word | bit;"
+new = "        self.words[place] = bit;"
+
+[[bug]]
+name = "upside_down"
+meaning = "the file says that its rows start at the bottom"
+old = "0xffffffff - self.height + 1);"
+new = "self.height);"
+
+[[bug]]
+name = "wrong_byte_order"
+meaning = "two bytes of each number are swapped, so the file is no BMP and its colours are wrong"
+old = """    file.push((value % 256) as u8);
+    file.push((value / 256 % 256) as u8);"""
+new = """    file.push((value / 256 % 256) as u8);
+    file.push((value % 256) as u8);"""
+
+[[bug]]
+name = "pixels_missing"
+meaning = "a picture with too few pixels is accepted"
+old = "pixels.len() as u64 != count {"
+new = "pixels.len() as u64 > count {"
+
+[[bug]]
+name = "refuses_good_pictures"
+meaning = "a picture one pixel wide is refused"
+old = "        if width == 0 || height == 0 {"
+new = "        if width <= 1 || height == 0 {"

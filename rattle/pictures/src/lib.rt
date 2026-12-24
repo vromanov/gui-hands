@@ -1,0 +1,266 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Pictures of windows: where two of them differ, how many colours one has, and its bytes as a BMP file.
+
+/// A picture, row after row from the top. A pixel is `0x00RRGGBB`. Windows leaves anything in its highest byte,
+/// so nothing here looks at that byte.
+#[derive(Drop)]
+pub struct Picture {
+    width: u32,
+    height: u32,
+    pixels: Vec<u32>,
+    ghost fits: { specs.Fits width height pixels },
+}
+
+/// The points from `left` to before `right`, and from `top` to before `bottom`.
+#[derive(Clone, Copy)]
+pub struct Area {
+    pub left: usize,
+    pub top: usize,
+    pub right: usize,
+    pub bottom: usize,
+}
+
+/// What `Picture::compare` finds.
+#[derive(Clone, Copy)]
+pub enum Difference {
+    /// Every pixel has the same colour.
+    Same,
+    /// The pictures are not equally large.
+    Size,
+    /// The smallest box around the pixels that differ.
+    Inside(Area),
+}
+
+/// The most pixels of a picture. The size of its BMP file still fits into the 32 bits that the file has for it.
+pub const MOST_PIXELS: u64 = 1073741810;
+
+/// How many numbers of 64 bits a `Table` has: one bit for each of the 2 ^ 24 colours.
+const WORDS: usize = 262144;
+
+/// The colour of a pixel, without the byte that means nothing.
+/// Steps: constant.
+/// Memory: none.
+fn colour(pixel: u32) -> u32
+    ensures { result ≡ specs.colour pixel }
+    spec { λ run. limited_to (λ _ _. no_effects) this-clauses run }
+{
+    pixel % 0x1000000
+}
+
+/// The smallest box around `found` and one more point.
+/// Steps: constant.
+/// Memory: none.
+fn grow(found: Option<Area>, x: usize, y: usize) -> Area
+    requires { (x < 2 ^ 64 - 1) × (y < 2 ^ 64 - 1) }
+    ensures holds_point { specs.Holds result x y }
+    ensures holds_found { (old : types.Area) → found ≡ Some old → specs.Within old result }
+    ensures smallest {
+        (any : types.Area) → ((old : types.Area) → found ≡ Some old → specs.Within old any) → specs.Holds any x y
+        → specs.Within result any
+    }
+    spec { λ run. limited_to (λ _ _ _ _. no_effects) this-clauses run }
+{
+    match found {
+        None => Area { left: x, top: y, right: x + 1, bottom: y + 1 },
+        Some(old) => Area {
+            left: if x < old.left { x } else { old.left },
+            top: if y < old.top { y } else { old.top },
+            right: if x < old.right { old.right } else { x + 1 },
+            bottom: if y < old.bottom { old.bottom } else { y + 1 },
+        },
+    }
+}
+
+impl Picture {
+    /// Makes a picture of its pixels. There is none if it has no pixel, too many, or not `width * height`.
+    /// Steps: constant.
+    /// Memory: none.
+    pub fn new(width: u32, height: u32, pixels: Vec<u32>) -> Option<Picture>
+        ensures made {
+            (it : types.Picture) → result ≡ Some it
+            → (it.width ≡ width) × (it.height ≡ height) × (it.pixels ≡ pixels)
+        }
+        ensures refused { result ≡ None → specs.Fits width height pixels → ⊥ }
+    {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let count = width as u64 * height as u64;
+        if count > MOST_PIXELS || pixels.len() as u64 != count {
+            return None;
+        }
+        Some(Picture { width, height, pixels })
+    }
+
+    /// Steps: constant.
+    /// Memory: none.
+    pub fn width(&self) -> u32
+        ensures { result ≡ self.now.width }
+        spec { λ run. limited_to (λ _ _. no_effects) this-clauses run }
+    {
+        self.width
+    }
+
+    /// Steps: constant.
+    /// Memory: none.
+    pub fn height(&self) -> u32
+        ensures { result ≡ self.now.height }
+        spec { λ run. limited_to (λ _ _. no_effects) this-clauses run }
+    {
+        self.height
+    }
+
+    /// Whether two pictures are the same, and the smallest box around the pixels that differ.
+    /// Steps: one for each pixel.
+    /// Memory: none.
+    pub fn compare(&self, other: &Picture) -> Difference
+        ensures same { result ≡ types.Same → specs.Same self.now other.now }
+        ensures size { result ≡ types.Size → specs.SameSize self.now other.now → ⊥ }
+        ensures same_size { (area : types.Area) → result ≡ types.Inside area → specs.SameSize self.now other.now }
+        ensures differs {
+            (area : types.Area) → result ≡ types.Inside area
+            → (i : ℕ) × specs.Differs self.now.pixels other.now.pixels i
+        }
+        ensures holds {
+            (area : types.Area) → result ≡ types.Inside area
+            → specs.HoldsAll self.now.width self.now.pixels other.now.pixels (length self.now.pixels) area
+        }
+        ensures smallest {
+            (area any : types.Area) → result ≡ types.Inside area
+            → specs.HoldsAll self.now.width self.now.pixels other.now.pixels (length self.now.pixels) any
+            → specs.Within area any
+        }
+        spec { λ run. limited_to (λ _ _ _. no_effects) this-clauses run }
+    {
+        if self.width != other.width || self.height != other.height {
+            return Difference::Size;
+        }
+        let width = self.width as usize;
+        let mut found: Option<Area> = None;
+        let mut i = 0;
+        while i < self.pixels.len() {
+            if colour(self.pixels[i]) != colour(other.pixels[i]) {
+                found = Some(grow(found, i % width, i / width));
+            }
+            i += 1;
+        }
+        match found {
+            None => Difference::Same,
+            Some(area) => Difference::Inside(area),
+        }
+    }
+
+    /// How many different colours the picture has. `table` can hold anything before, and holds nothing useful after.
+    /// Steps: one for each pixel and one for each number of the table.
+    /// Memory: none. The table is the caller's.
+    pub fn colours(&self, table: &mut Table) -> usize
+        ensures { specs.CountsColours self.now.pixels (length self.now.pixels) result }
+        spec { λ run. limited_to (λ _ _ _. no_effects) this-clauses run }
+    {
+        table.clear();
+        let mut count = 0;
+        let mut i = 0;
+        while i < self.pixels.len() {
+            if table.mark(colour(self.pixels[i])) {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    /// The picture as a BMP file with 32 bits for each pixel, its rows from the top.
+    /// Steps: one for each pixel.
+    /// Memory: the bytes of the file, asked for once.
+    pub fn bmp(&self) -> Vec<u8>
+        ensures file { result ≡ specs.header self.now.width self.now.height ++ specs.body self.now.pixels }
+        ensures size { length result ≡ 54 + 4 * (self.now.width * self.now.height) }
+    {
+        let size = 54 + 4 * self.pixels.len();
+        let mut file = Vec::with_capacity(size);
+        file.push(66);
+        file.push(77);
+        push_word(&mut file, size as u32);
+        push_word(&mut file, 0);
+        push_word(&mut file, 54);
+        push_word(&mut file, 40);
+        push_word(&mut file, self.width);
+        // A height below 0 says that the rows start at the top.
+        push_word(&mut file, 0xffffffff - self.height + 1);
+        // One plane, and 32 bits for each pixel.
+        push_word(&mut file, 1 + 32 * 65536);
+        push_word(&mut file, 0);
+        push_word(&mut file, 0);
+        push_word(&mut file, 0);
+        push_word(&mut file, 0);
+        push_word(&mut file, 0);
+        push_word(&mut file, 0);
+        for &pixel in &self.pixels {
+            push_word(&mut file, colour(pixel));
+        }
+        file
+    }
+}
+
+/// Adds the four bytes of a number, the lowest first.
+/// Steps: constant.
+/// Memory: room for four more bytes.
+fn push_word(file: &mut Vec<u8>, value: u32)
+    ensures { file.new ≡ file.old ++ specs.word value }
+{
+    file.push((value % 256) as u8);
+    file.push((value / 256 % 256) as u8);
+    file.push((value / 65536 % 256) as u8);
+    file.push((value / 16777216) as u8);
+}
+
+/// One bit for each colour, 2 MB. Use the same one for all pictures.
+#[derive(Drop)]
+pub struct Table {
+    words: Vec<u64>,
+    ghost whole: { length words ≡ 262144 },
+}
+
+impl Table {
+    /// Steps: one for each number of the table.
+    /// Memory: the table, 2 MB.
+    pub fn new() -> Table
+        ensures { (c : ℕ) → specs.Marked result.words c → ⊥ }
+    {
+        Table { words: vec![0; WORDS] }
+    }
+
+    /// Forgets all colours.
+    /// Steps: one for each number of the table.
+    /// Memory: none.
+    fn clear(&mut self)
+        ensures { (c : ℕ) → specs.Marked self.new.words c → ⊥ }
+        spec { λ run. limited_to (λ _ _. no_effects) this-clauses run }
+    {
+        self.words.fill(0);
+    }
+
+    /// Marks a colour, and says whether it is a new one.
+    /// Steps: constant.
+    /// Memory: none.
+    fn mark(&mut self, colour: u32) -> bool
+        requires { colour < 2 ^ 24 }
+        ensures is_new { result ≡ true → specs.Marked self.old.words colour → ⊥ }
+        ensures is_old { result ≡ false → specs.Marked self.old.words colour }
+        ensures marked { specs.Marked self.new.words colour }
+        ensures kept { (c : ℕ) → specs.Marked self.old.words c → specs.Marked self.new.words c }
+        ensures only { (c : ℕ) → specs.Marked self.new.words c → (c ≡ colour) ⊎ specs.Marked self.old.words c }
+        spec { λ run. limited_to (λ _ _ _. no_effects) this-clauses run }
+    {
+        let place = (colour / 64) as usize;
+        let bit = 1u64 << (colour % 64);
+        let word = self.words[place];
+        if word & bit != 0 {
+            return false;
+        }
+        self.words[place] = word | bit;
+        true
+    }
+}

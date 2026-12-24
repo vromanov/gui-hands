@@ -1,0 +1,72 @@
+-- One bit of one word of the table.
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌/◌, ◌%◌, ◌^◌
+from Rattle.core.specs.Lemmas.Lists use at_replicate
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
+from Rattle.pictures.crate.proofs.Steps use same_or_not
+from Rattle.pictures.specs use Marked
+from native.Bits use eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-two-pow,
+  two-pow-lt-two-pow, zero-test_bit
+from native.Bool use eqb
+from native.List use get_elem?, length, length-replicate, replicate, set
+from std.Bool use Bool, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub nothing_marked : (n c : ℕ) → Marked (replicate n 0) c → ⊥
+nothing_marked n c (word, at_c, is_set) =
+  let inside : c / 64 < length (replicate n 0) = at_bound (replicate n 0) (c / 64) at_c in
+  let zeros : word ≡ 0 = grind (at_replicate {A = ℕ} n (c / 64) 0, at_c, inside, length-replicate {A = ℕ} n 0) in
+  let not_set : test_bit word (c % 64) ≡ false = ap (λ it. test_bit it (c % 64)) zeros ∙ zero-test_bit (c % 64) in
+  absurd (grind only (is_set, not_set))
+
+pub one_bit : (k : ℕ) → k < 64 → (1 * 2 ^ k) % 2 ^ 64 ≡ 2 ^ k
+one_bit k small = grind (two-pow-lt-two-pow k 64 small)
+
+pub unset : (word k : ℕ) → bit_and word (2 ^ k) ≡ 0 → test_bit word k ≡ false
+unset word k none =
+  let digit : test_bit (bit_and word (2 ^ k)) k ≡ false = ap (λ it. test_bit it k) none ∙ zero-test_bit k in
+  grind (digit, test_bit-bit_and word (2 ^ k) k, test_bit-two-pow k k)
+
+pub is_set : (word k : ℕ) → (bit_and word (2 ^ k) ≡ 0 → ⊥) → test_bit word k ≡ true
+is_set word k some_bit = by_cases (test_bit word k) refl
+  where
+    by_cases : (b : Bool) → test_bit word k ≡ b → test_bit word k ≡ true
+    by_cases true is = is
+    by_cases false is = absurd (some_bit (eq_of_test_bit-eq _ _ λ i.
+      grind (is, test_bit-bit_and word (2 ^ k) i, test_bit-two-pow k i, zero-test_bit i)))
+
+pub marks_it : (words : List ℕ) (c word : ℕ) → get_elem? words (c / 64) ≡ some word
+  → Marked (set words (c / 64) (bit_or word (2 ^ (c % 64)))) c
+marks_it words c word at_c = (bit_or word (2 ^ (c % 64)), at_set_same words (c / 64) _ (at_bound words (c / 64) at_c),
+  grind (test_bit-bit_or word (2 ^ (c % 64)) (c % 64), test_bit-two-pow (c % 64) (c % 64)))
+
+
+pub keeps_marks : (words : List ℕ) (c word : ℕ) → get_elem? words (c / 64) ≡ some word
+  → (d : ℕ) → Marked words d → Marked (set words (c / 64) (bit_or word (2 ^ (c % 64)))) d
+keeps_marks words c word at_c d (other, at_d, is) = elim (same_or_not (d / 64) (c / 64)) [
+    | inl same ↦
+      let one : other ≡ word = grind only (at_c, at_d, same) in
+      ( bit_or word (2 ^ (c % 64)),
+        ap (λ it. get_elem? (set words (c / 64) (bit_or word (2 ^ (c % 64)))) it) same
+          ∙ at_set_same words (c / 64) _ (at_bound words (c / 64) at_c),
+        grind (test_bit-bit_or word (2 ^ (c % 64)) (d % 64), is, one) )
+    | inr apart ↦ (other, at_set_other words (c / 64) (d / 64) _ apart ∙ at_d, is)
+  ]
+
+pub marks_only : (words : List ℕ) (c word : ℕ) → get_elem? words (c / 64) ≡ some word
+  → (d : ℕ) → Marked (set words (c / 64) (bit_or word (2 ^ (c % 64)))) d → (d ≡ c) ⊎ Marked words d
+marks_only words c word at_c d (other, at_d, is) = elim (same_or_not (d / 64) (c / 64)) [
+    | inr apart ↦ inr (other, sym (at_set_other words (c / 64) (d / 64) _ apart) ∙ at_d, is)
+    | inl same ↦
+      let there : get_elem? (set words (c / 64) (bit_or word (2 ^ (c % 64)))) (d / 64) ≡ some (bit_or word (2 ^ (c % 64))) =
+        ap (λ it. get_elem? (set words (c / 64) (bit_or word (2 ^ (c % 64)))) it) same
+          ∙ at_set_same words (c / 64) _ (at_bound words (c / 64) at_c) in
+      let one : other ≡ bit_or word (2 ^ (c % 64)) = grind only (at_d, there) in
+      elim (same_or_not (d % 64) (c % 64)) [
+        | inl eq ↦ inl omega
+        | inr differ ↦ inr (word, ap (λ it. get_elem? words it) same ∙ at_c,
+            grind (test_bit-bit_or word (2 ^ (c % 64)) (d % 64), test_bit-two-pow (c % 64) (d % 64), is, one, differ))
+      ]
+  ]
