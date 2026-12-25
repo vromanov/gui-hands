@@ -3,6 +3,8 @@
 
 //! Pictures of windows: where two of them differ, how many colours one has, and its bytes as a BMP file.
 
+use steps::Steps;
+
 /// A picture, row after row from the top. A pixel is `0x00RRGGBB`. Windows leaves anything in its highest byte,
 /// so nothing here looks at that byte.
 #[derive(Drop)]
@@ -115,68 +117,74 @@ impl Picture {
     /// Whether two pictures are the same, and the smallest box around the pixels that differ.
     /// Steps: one for each pixel.
     /// Memory: none.
-    pub fn compare(&self, other: &Picture) -> Difference
-        ensures same { result ≡ types.Same → specs.Same self.now other.now }
-        ensures size { result ≡ types.Size → specs.SameSize self.now other.now → ⊥ }
-        ensures same_size { (area : types.Area) → result ≡ types.Inside area → specs.SameSize self.now other.now }
+    pub fn compare(&self, other: &Picture) -> (Difference, Steps)
+        ensures same { result.0 ≡ types.Same → specs.Same self.now other.now }
+        ensures size { result.0 ≡ types.Size → specs.SameSize self.now other.now → ⊥ }
+        ensures same_size { (area : types.Area) → result.0 ≡ types.Inside area → specs.SameSize self.now other.now }
         ensures differs {
-            (area : types.Area) → result ≡ types.Inside area
+            (area : types.Area) → result.0 ≡ types.Inside area
             → (i : ℕ) × specs.Differs self.now.pixels other.now.pixels i
         }
         ensures holds {
-            (area : types.Area) → result ≡ types.Inside area
+            (area : types.Area) → result.0 ≡ types.Inside area
             → specs.HoldsAll self.now.width self.now.pixels other.now.pixels (length self.now.pixels) area
         }
         ensures smallest {
-            (area any : types.Area) → result ≡ types.Inside area
+            (area any : types.Area) → result.0 ≡ types.Inside area
             → specs.HoldsAll self.now.width self.now.pixels other.now.pixels (length self.now.pixels) any
             → specs.Within area any
         }
+        ensures fast { result.1 ≤ length self.now.pixels }
         spec { λ run. limited_to (λ _ _ _. no_effects) this-clauses run }
     {
         if self.width != other.width || self.height != other.height {
-            return Difference::Size;
+            return (Difference::Size, Steps::none());
         }
         let width = self.width as usize;
         let mut found: Option<Area> = None;
+        let mut steps = Steps::none();
         let mut i = 0;
         while i < self.pixels.len() {
+            steps.one();
             if colour(self.pixels[i]) != colour(other.pixels[i]) {
                 found = Some(grow(found, i % width, i / width));
             }
             i += 1;
         }
         match found {
-            None => Difference::Same,
-            Some(area) => Difference::Inside(area),
+            None => (Difference::Same, steps),
+            Some(area) => (Difference::Inside(area), steps),
         }
     }
 
     /// How many different colours the picture has. `table` can hold anything before, and holds nothing useful after.
-    /// Steps: one for each pixel and one for each number of the table.
+    /// The table is cleared first, which `std` does and the steps don't count.
     /// Memory: none. The table is the caller's.
-    pub fn colours(&self, table: &mut Table) -> usize
-        ensures { specs.CountsColours self.now.pixels (length self.now.pixels) result }
+    pub fn colours(&self, table: &mut Table) -> (usize, Steps)
+        ensures { specs.CountsColours self.now.pixels (length self.now.pixels) result.0 }
+        ensures fast { result.1 ≡ length self.now.pixels }
         spec { λ run. limited_to (λ _ _ _. no_effects) this-clauses run }
     {
         table.clear();
+        let mut steps = Steps::none();
         let mut count = 0;
         let mut i = 0;
         while i < self.pixels.len() {
+            steps.one();
             if table.mark(colour(self.pixels[i])) {
                 count += 1;
             }
             i += 1;
         }
-        count
+        (count, steps)
     }
 
     /// The picture as a BMP file with 32 bits for each pixel, its rows from the top.
-    /// Steps: one for each pixel.
     /// Memory: the bytes of the file, asked for once.
-    pub fn bmp(&self) -> Vec<u8>
-        ensures file { result ≡ specs.header self.now.width self.now.height ++ specs.body self.now.pixels }
-        ensures size { length result ≡ 54 + 4 * (self.now.width * self.now.height) }
+    pub fn bmp(&self) -> (Vec<u8>, Steps)
+        ensures file { result.0 ≡ specs.header self.now.width self.now.height ++ specs.body self.now.pixels }
+        ensures size { length result.0 ≡ 54 + 4 * (self.now.width * self.now.height) }
+        ensures fast { result.1 ≡ length self.now.pixels }
     {
         let size = 54 + 4 * self.pixels.len();
         let mut file = Vec::with_capacity(size);
@@ -197,10 +205,12 @@ impl Picture {
         push_word(&mut file, 0);
         push_word(&mut file, 0);
         push_word(&mut file, 0);
+        let mut steps = Steps::none();
         for &pixel in &self.pixels {
+            steps.one();
             push_word(&mut file, colour(pixel));
         }
-        file
+        (file, steps)
     }
 }
 

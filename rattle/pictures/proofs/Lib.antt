@@ -52,7 +52,8 @@ impl-Picture-compare-loop-i-preserved known =
               (sym known.colour.ensures.value ∙ way.if-colour-colour.is ∙ known.colour-2.ensures.value)))
     ] in
   ( omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
-    subst (λ n. BoxSoFar width one other n known.if-colour-colour.found) (sym known.i.is) next )
+    subst (λ n. BoxSoFar width one other n known.if-colour-colour.found) (sym known.i.is) next,
+    omega (known.one.ensures.value, known.i.is, known.loop-i.invariant.2) )
 
 pub impl-Picture-compare-returns-clause-same {𝓁} : impl-Picture-compare-returns-clause-same-goal {𝓁}
 impl-Picture-compare-returns-clause-same known is = elim known.match-found.branch [
@@ -67,7 +68,8 @@ impl-Picture-compare-returns-clause-same known is = elim known.match-found.branc
 
 pub impl-Picture-colours-loop-i-init {𝓁} : impl-Picture-colours-loop-i-init-goal {𝓁}
 impl-Picture-colours-loop-i-init known =
-  (omega, omega, nothing_yet known.args.self.now.pixels known.borrow-clear.new.words known.clear.ensures.value)
+  (omega, omega, nothing_yet known.args.self.now.pixels known.borrow-clear.new.words known.clear.ensures.value,
+    omega (known.none-steps.ensures.value))
 
 pub impl-Picture-colours-loop-i-preserved {𝓁} : impl-Picture-colours-loop-i-preserved-goal {𝓁}
 impl-Picture-colours-loop-i-preserved known =
@@ -94,7 +96,8 @@ impl-Picture-colours-loop-i-preserved known =
     ] in
   ( omega (known.i.is, known.loop-i-test.is, known.len.ensures.value),
     omega (known.i.is, next.0),
-    subst (λ n. TableSoFar pixels n known.if-mark.count new) (sym known.i.is) next.1 )
+    subst (λ n. TableSoFar pixels n known.if-mark.count new) (sym known.i.is) next.1,
+    omega (known.one.ensures.value, known.i.is, known.loop-i.invariant.3) )
 
 pub impl-Picture-bmp-returns-clause-size {𝓁} : impl-Picture-bmp-returns-clause-size-goal {𝓁}
 impl-Picture-bmp-returns-clause-size known =

@@ -9,10 +9,14 @@ new = "        let width = self.width as usize;\n        if width > 0 {\n       
 [[bug]]
 name = "last_pixel_ignored"
 meaning = "a difference in the last pixel is not seen"
-old = """        while i < self.pixels.len() {
-            if colour(self.pixels[i]) != colour(other.pixels[i]) {"""
-new = """        while i + 1 < self.pixels.len() {
-            if colour(self.pixels[i]) != colour(other.pixels[i]) {"""
+old = '''
+        while i < self.pixels.len() {
+            steps.one();
+            if colour(self.pixels[i]) != colour(other.pixels[i]) {'''
+new = '''
+        while i + 1 < self.pixels.len() {
+            steps.one();
+            if colour(self.pixels[i]) != colour(other.pixels[i]) {'''
 
 [[bug]]
 name = "box_of_one_pixel"
@@ -93,3 +97,15 @@ name = "refuses_good_pictures"
 meaning = "a picture one pixel wide is refused"
 old = "        if width == 0 || height == 0 {"
 new = "        if width <= 1 || height == 0 {"
+
+[[bug]]
+name = "file_reads_pixels_twice"
+meaning = "the file is right, but the pixels are read a second time"
+old = '''
+        (file, steps)
+'''
+new = '''
+        let (_, again) = self.compare(self);
+        steps.add(again);
+        (file, steps)
+'''
