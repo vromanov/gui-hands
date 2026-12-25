@@ -4,7 +4,7 @@
 name = "always_the_same"
 meaning = "a lazy answer: two pictures of one size are always the same"
 old = "        let width = self.width as usize;\n"
-new = "        let width = self.width as usize;\n        if width > 0 {\n            return Difference::Same;\n        }\n"
+new = "        let width = self.width as usize;\n        if width > 0 {\n            return (Difference::Same, Steps::none());\n        }\n"
 
 [[bug]]
 name = "last_pixel_ignored"
@@ -58,7 +58,7 @@ new = "    pixel"
 name = "comparing_copies"
 meaning = "each comparison copies a picture"
 old = "        let mut found: Option<Area> = None;\n"
-new = "        let mut found: Option<Area> = None;\n        let copy = self.pixels.to_vec();\n        if copy.len() == 0 {\n            return Difference::Same;\n        }\n"
+new = "        let mut found: Option<Area> = None;\n        let copy = self.pixels.to_vec();\n        if copy.len() == 0 {\n            return (Difference::Same, Steps::none());\n        }\n"
 
 [[bug]]
 name = "table_not_cleared"
