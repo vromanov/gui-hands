@@ -14,7 +14,7 @@ const WM_MOUSEMOVE: usize = 0x200;
 /// STARTF_USESTDHANDLES.
 const USE_HANDLES: u64 = 0x100;
 /// In milliseconds. A frame takes less.
-const BETWEEN_MOVES: u64 = 10;
+pub const BETWEEN_MOVES: u64 = 10;
 /// The limits in seconds: until there is a window, until the picture stays the same, until a closed program ends.
 const OPENING: u64 = 10;
 const READING: u64 = 90;

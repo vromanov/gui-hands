@@ -9,9 +9,10 @@
 #![dialect(Rust)]
 #![targets("x86_64-windows")]
 
-use driver::{Program, Usage, Windows};
+use driver::{Program, Usage, Windows, BETWEEN_MOVES};
 use measure::{Summary, summary};
 use std::process::ExitCode;
+use std::time::Instant;
 
 const RUNS: usize = 7;
 
@@ -34,6 +35,8 @@ struct Times {
     peak: Vec<u64>,
     /// In cycles: Windows counts the time of a processor in steps of 15.6 ms, which is longer than a frame.
     frame: Vec<u64>,
+    /// Wall time of one frame in microseconds.
+    frame_wall: Vec<u64>,
     window_peak: Vec<u64>,
 }
 
@@ -48,6 +51,7 @@ impl Times {
             cpu: Vec::new(),
             peak: Vec::new(),
             frame: Vec::new(),
+            frame_wall: Vec::new(),
             window_peak: Vec::new(),
         }
     }
@@ -82,10 +86,14 @@ impl Times {
         program.resize(1280, 800)?;
         program.settled()?;
         let before: Usage = program.usage()?;
+        let started = Instant::now();
         program.move_between((300, 400), (900, 300), FRAMES)?;
+        let elapsed = started.elapsed().as_micros() as u64;
         let after = program.usage()?;
         program.close()?;
         self.frame.push((after.cycles - before.cycles) / FRAMES as u64);
+        let active = elapsed.saturating_sub(FRAMES as u64 * BETWEEN_MOVES * 1000);
+        self.frame_wall.push(active / FRAMES as u64);
         self.window_peak.push(after.peak);
         Ok(())
     }
@@ -138,6 +146,7 @@ fn measure(old: &str, new: &str, folder: &str, runs: usize) -> Result<bool, Stri
     row("all processors with --scan", "ms", 1000, &mut old.cpu, &mut new.cpu);
     row("most memory with --scan", "MB", 1 << 20, &mut old.peak, &mut new.peak);
     row("a frame", "million cycles", 1000000, &mut old.frame, &mut new.frame);
+    row("a frame", "ms", 1000, &mut old.frame_wall, &mut new.frame_wall);
     row("most memory with a window", "MB", 1 << 20, &mut old.window_peak, &mut new.window_peak);
     let first = &old.answers[0];
     for times in [&old, &new] {
