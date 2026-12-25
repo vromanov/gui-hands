@@ -425,7 +425,9 @@ impl<'a> Program<'a> {
             }
             std::thread::sleep(Duration::from_millis(200));
             let now = self.picture()?;
-            if !matches!(last.compare(&now), pictures::Difference::Same) {
+            let (difference, steps) = last.compare(&now);
+            steps.forget();
+            if !matches!(difference, pictures::Difference::Same) {
                 last = now;
                 since = Instant::now();
             }

@@ -53,9 +53,14 @@ fn compare(reference: &str, new: &str, folder: &str) -> Result<usize, String> {
     let mut different = 0;
     for i in 0..NAMES.len() {
         let name = NAMES[i];
-        windows.save(&format!("{out}\\{name}-reference.bmp"), &old[i].bmp())?;
-        windows.save(&format!("{out}\\{name}-new.bmp"), &new[i].bmp())?;
-        let answer = match old[i].compare(&new[i]) {
+        for (picture, which) in [(&old[i], "reference"), (&new[i], "new")] {
+            let (file, steps) = picture.bmp();
+            steps.forget();
+            windows.save(&format!("{out}\\{name}-{which}.bmp"), &file)?;
+        }
+        let (difference, steps) = old[i].compare(&new[i]);
+        steps.forget();
+        let answer = match difference {
             Difference::Same => String::from("the same"),
             Difference::Size => {
                 different += 1;
@@ -66,7 +71,9 @@ fn compare(reference: &str, new: &str, folder: &str) -> Result<usize, String> {
                 format!("DIFFERENT in ({}, {}, {}, {})", area.left, area.top, area.right, area.bottom)
             }
         };
-        println!("{name}: {} x {}, {} colours, {answer}", old[i].width(), old[i].height(), old[i].colours(&mut table));
+        let (colours, steps) = old[i].colours(&mut table);
+        steps.forget();
+        println!("{name}: {} x {}, {colours} colours, {answer}", old[i].width(), old[i].height());
     }
     if different == 0 {
         println!("All {} pictures are the same. They are in {out}", NAMES.len());
