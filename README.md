@@ -43,6 +43,7 @@ You need:
 
 - Windows 11, 64-bit,
 - Git,
+- about 150 MB of disk for the example below, most of it pictures that the script saves,
 - `coil` with its toolchain, from [rattle-coil](https://github.com/vromanov/rattle-coil).
 
 There is no release yet. A release will have `hands.exe`, `compare.exe` and `bench.exe`.
