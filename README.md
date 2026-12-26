@@ -58,12 +58,13 @@ git clone https://github.com/vromanov/rattle-base
 git clone https://github.com/vromanov/rattle-gui
 git clone https://github.com/vromanov/gui-hands
 cd rattle-gui
+mkdir out
 coil exe crates/gallery_exe out/gallery.exe
 coil exe ..\gui-hands\crates\hands out/hands.exe
 .\out\hands.exe crates\gallery\scripts\button.txt
 ```
 
-`coil exe` prints some notes and ends with the name of the file, `built in` and the seconds. The last command plays
+`coil exe` writes only into a folder that exists. It prints some notes and ends with the name of the file, `built in` and the seconds. The last command plays
 38 checks of a button to the gallery, saves the pictures in `out/hands/button`, and ends with:
 
 ```
@@ -200,6 +201,7 @@ step that no theorem covers, and Windows. See [docs/promises.md](docs/promises.m
 ## Build from source and test
 
 ```
+mkdir out                                  # once
 coil exe crates/hands out/hands.exe
 coil exe crates/compare out/compare.exe
 coil exe crates/bench out/bench.exe
