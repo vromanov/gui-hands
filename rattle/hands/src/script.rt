@@ -25,6 +25,10 @@ pub enum Step {
     /// Waits, at most this long, until the window looks like a picture of this run, or like a file.
     Until { other: String, seconds: u64 },
     Picture(String),
+    /// Resizes the window with Windows' own "Size", this many steps to the right and downward.
+    Sizing { right: i32, down: i32 },
+    /// Resizes the window by its lower right corner with the mouse, this many steps to the right and downward.
+    Stretch { right: i32, down: i32 },
     /// The picture of this name has to be the same as another picture, or as a file.
     Same { name: String, other: String },
     Differs { name: String, other: String },
@@ -147,6 +151,8 @@ fn step(line: &str) -> Result<Option<Step>, String> {
         "release" => numbers(&rest, "release X Y").map(|[x, y]| Step::Release { x, y })?,
         "click" => numbers(&rest, "click X Y").map(|[x, y]| Step::Click { x, y })?,
         "right" => numbers(&rest, "right X Y").map(|[x, y]| Step::Right { x, y })?,
+        "stretch" => numbers(&rest, "stretch RIGHT DOWN").map(|[right, down]| Step::Stretch { right, down })?,
+        "sizing" => numbers(&rest, "sizing RIGHT DOWN").map(|[right, down]| Step::Sizing { right, down })?,
         "wheel" => {
             let [x, y, steps] = numbers(&rest, "wheel X Y STEPS")?;
             // What one message of Windows can say.

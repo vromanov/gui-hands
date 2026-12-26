@@ -43,6 +43,16 @@ pub const BETWEEN_MOVES: u64 = 10;
 const OPENING: u64 = 10;
 const READING: u64 = 90;
 pub const CLOSING: u64 = 5;
+/// WM_SYSCOMMAND with SC_SIZE: the "Size" of the window's own menu.
+const WM_SYSCOMMAND: usize = 0x0112;
+const SC_SIZE: usize = 0xf000;
+/// A press on the lower right corner of a window's border.
+const WM_NCLBUTTONDOWN: usize = 0xa1;
+const HTBOTTOMRIGHT: usize = 17;
+/// How far one step of a resize goes, as far as one arrow of Windows'.
+const SIZE_STEP: i32 = 8;
+/// How long `size_by_keys` waits for one step to be drawn, in milliseconds.
+const DRAWN: u64 = 1000;
 /// SWP_NOZORDER | SWP_NOACTIVATE.
 const QUIETLY: usize = 0x14;
 /// SWP_NOSENDCHANGING: the window isn't asked, so Windows doesn't cut it down to the monitor.
@@ -569,6 +579,93 @@ impl<'a> Program<'a> {
             self.post(WM_KEYUP, virtual_key as usize, down | 0xc0000000)?;
             self.caught_up()
         })
+    }
+
+    /// Resizes the window as a person does with the keyboard: "Size" of the window's menu, an arrow that takes an edge,
+    /// an arrow for each step, and Enter. Positive is to the right and downward. Each step's answer is the time from its
+    /// key until the window had its new size and was painted, or `None` if it wasn't within a second.
+    pub fn size_by_keys(&self, right: i32, down: i32) -> Result<Vec<Option<Duration>>, String> {
+        self.check()?;
+        let mut taken = Vec::new();
+        self.post(WM_SYSCOMMAND, SC_SIZE, 0)?;
+        for (steps, forward, backward) in [(right, 0x27, 0x25), (down, 0x28, 0x26)] {
+            if steps == 0 {
+                continue;
+            }
+            let arrow: u8 = if steps > 0 { forward } else { backward };
+            // The first arrow takes the edge on that side, and each further one moves it.
+            self.arrow(if steps > 0 { forward } else { backward })?;
+            for _ in 0..steps.unsigned_abs() {
+                let before = self.inside();
+                let start = Instant::now();
+                self.arrow(arrow)?;
+                taken.push(self.drawn_after(before, start)?);
+            }
+        }
+        self.arrow(0x0d)?;
+        self.caught_up()?;
+        Ok(taken)
+    }
+
+    /// Resizes the window as a person does with the mouse: the left button goes down on the lower right corner of its
+    /// border, moves this many steps to the right and downward, and comes up. The answer is that of `size_by_keys`.
+    pub fn size_by_mouse(&self, right: i32, down: i32) -> Result<Vec<Option<Duration>>, String> {
+        self.check()?;
+        let user = self.windows.user;
+        let mut outer = [0i32; 4];
+        unsafe { user.get("GetWindowRect").call(&[self.window, outer.as_mut_ptr() as usize]) };
+        let grip = (outer[2] - 2, outer[3] - 2);
+        let at = |x: i32, y: i32| (y as u32 as usize & 0xffff) << 16 | (x as u32 as usize & 0xffff);
+        // A message of the mouse on the border says where on the screen, one of its moves where in the inside.
+        let inside_of = |point: (i32, i32)| {
+            let mut origin = [0i32; 2];
+            unsafe { user.get("ClientToScreen").call(&[self.window, origin.as_mut_ptr() as usize]) };
+            at(point.0 - origin[0], point.1 - origin[1])
+        };
+        let mut taken = Vec::new();
+        let mut now = grip;
+        self.post(WM_NCLBUTTONDOWN, HTBOTTOMRIGHT, at(grip.0, grip.1))?;
+        self.caught_up()?;
+        for step in 0..right.unsigned_abs().max(down.unsigned_abs()) {
+            if step < right.unsigned_abs() {
+                now.0 += right.signum() * SIZE_STEP;
+            }
+            if step < down.unsigned_abs() {
+                now.1 += down.signum() * SIZE_STEP;
+            }
+            let before = self.inside();
+            let start = Instant::now();
+            self.post(WM_MOUSEMOVE, 1, inside_of(now))?;
+            taken.push(self.drawn_after(before, start)?);
+        }
+        self.post(WM_LBUTTONUP, 0, inside_of(now))?;
+        self.caught_up()?;
+        Ok(taken)
+    }
+
+    fn arrow(&self, virtual_key: u8) -> Result<(), String> {
+        let scan = unsafe { self.windows.user.get("MapVirtualKeyW").call(&[virtual_key as usize, 0]) as u32 as usize };
+        let down = 1 | (scan & 255) << 16;
+        self.post(WM_KEYDOWN, virtual_key as usize, down)?;
+        self.post(WM_KEYUP, virtual_key as usize, down | 0xc0000000)
+    }
+
+    /// Waits until the inside of the window has another size than `before`, and nothing of it waits to be painted.
+    fn drawn_after(&self, before: (usize, usize), start: Instant) -> Result<Option<Duration>, String> {
+        let update = self.windows.user.get("GetUpdateRect");
+        loop {
+            if self.inside() != before {
+                // Answered once the program is between two messages, so what it began to paint is painted.
+                self.check()?;
+                if unsafe { update.call(&[self.window, 0, 0]) } as u32 == 0 {
+                    return Ok(Some(start.elapsed()));
+                }
+            }
+            if start.elapsed() > Duration::from_millis(DRAWN) {
+                return Ok(None);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     }
 
     /// Types a text as an input method does: each unit of UTF-16 as a typed character.

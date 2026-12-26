@@ -28,6 +28,8 @@ const KEPT: &str = "LOCALAPPDATA";
 const NAME: &str = "tested";
 /// How often `until` looks, in milliseconds.
 const LOOK_AGAIN: u64 = 100;
+/// The longest that one step of `sizing` may take until the window is drawn, in milliseconds.
+const STEP: u128 = 100;
 
 /// How two pictures differ, or `None` if they are the same.
 fn how_differ(one: &Picture, two: &Picture) -> Option<String> {
@@ -181,6 +183,26 @@ impl Run {
             Step::Wheel { x, y, steps } => program.wheel(*x, *y, *steps).map_err(ended)?,
             Step::Theme { light } => program.choose_colours(*light).map_err(ended)?,
             Step::Scale { percent } => program.scale(*percent).map_err(ended)?,
+            Step::Sizing { right, down } | Step::Stretch { right, down } => {
+                let before = program.inside();
+                let taken = match step {
+                    Step::Sizing { .. } => program.size_by_keys(*right, *down),
+                    _ => program.size_by_mouse(*right, *down),
+                };
+                let taken = taken.map_err(ended)?;
+                let drawn: Vec<u128> = taken.iter().filter_map(|step| step.map(|time| time.as_millis())).collect();
+                let slowest = drawn.iter().copied().max().unwrap_or(0);
+                let mean = drawn.iter().sum::<u128>() / drawn.len().max(1) as u128;
+                let after = program.inside();
+                println!(
+                    "line {line}: sized {} x {} to {} x {}, {} of {} steps drawn, slowest {slowest} ms, mean {mean} ms",
+                    before.0, before.1, after.0, after.1, drawn.len(), taken.len()
+                );
+                self.checks += 1;
+                if drawn.len() < taken.len() || slowest > STEP {
+                    self.fail(line, format!("each step of a resize has to be drawn within {STEP} ms."));
+                }
+            }
             Step::Still => {
                 program.fits().map_err(|error| Stop::Script(format!("line {line}: {error} Write `size` with such a size before this line.")))?;
                 self.checks += 1;
