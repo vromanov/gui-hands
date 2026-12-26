@@ -1,0 +1,10 @@
+# What `coil exe` reads: a program without proofs.
+
+rattle_binary(
+    name = "diff",
+    deps = [
+        "//crates/pictures",
+        "//crates/steps",
+        "@rattle//library/std",
+    ],
+)

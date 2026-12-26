@@ -1,0 +1,40 @@
+//! Calls each public function of the library `pictures` and prints what came out.
+//!
+//! No proof covers this file. The library that it calls has its own.
+
+#![dialect(Rust)]
+#![targets("x86_64-windows")]
+
+use pictures::{Difference, Picture, Table};
+
+/// A picture of 4 x 3 pixels of one colour, with another colour at each given place.
+fn picture(marked: &[usize]) -> Picture {
+    let mut pixels = vec![0x202020_u32; 12];
+    for &place in marked {
+        pixels[place] = 0xffffff;
+    }
+    Picture::new(4, 3, pixels).expect("4 x 3 pixels")
+}
+
+fn main() {
+    let old = picture(&[]);
+    let new = picture(&[5, 10]);
+    println!("size: {} x {}, {} pixels", new.width(), new.height(), new.pixels().len());
+
+    let (difference, steps) = old.compare(&new);
+    steps.forget();
+    match difference {
+        Difference::Same => println!("the same"),
+        Difference::Size => println!("different in size"),
+        Difference::Inside(area) => println!("differ in ({}, {}, {}, {})", area.left, area.top, area.right, area.bottom),
+    }
+
+    let mut table = Table::new();
+    let (colours, steps) = new.colours(&mut table);
+    steps.forget();
+    println!("colours: {colours}");
+
+    let (file, steps) = new.bmp();
+    steps.forget();
+    println!("BMP file: {} bytes", file.len());
+}
