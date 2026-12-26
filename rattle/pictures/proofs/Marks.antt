@@ -1,25 +1,17 @@
 -- One bit of one word of the table.
 from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌/◌, ◌%◌, ◌^◌
-from Rattle.core.specs.Lemmas.Lists use at_replicate
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound, at_set_other, at_set_same
 from Rattle.pictures.crate.proofs.Steps use same_or_not
 from Rattle.pictures.specs use Marked
 from native.Bits use eq_of_test_bit-eq, test_bit, test_bit-bit_and, test_bit-bit_or, test_bit-two-pow,
   two-pow-lt-two-pow, zero-test_bit
 from native.Bool use eqb
-from native.List use get_elem?, length, length-replicate, replicate, set
+from native.List use get_elem?, set
 from std.Bool use Bool, false, true
 from std.List use List
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-
-pub nothing_marked : (n c : ℕ) → Marked (replicate n 0) c → ⊥
-nothing_marked n c (word, at_c, is_set) =
-  let inside : c / 64 < length (replicate n 0) = at_bound (replicate n 0) (c / 64) at_c in
-  let zeros : word ≡ 0 = grind (at_replicate {A = ℕ} n (c / 64) 0, at_c, inside, length-replicate {A = ℕ} n 0) in
-  let not_set : test_bit word (c % 64) ≡ false = ap (λ it. test_bit it (c % 64)) zeros ∙ zero-test_bit (c % 64) in
-  absurd (grind only (is_set, not_set))
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
 
 pub one_bit : (k : ℕ) → k < 64 → (1 * 2 ^ k) % 2 ^ 64 ≡ 2 ^ k
 one_bit k small = grind (two-pow-lt-two-pow k 64 small)

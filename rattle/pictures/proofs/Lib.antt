@@ -4,26 +4,26 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 pub mod Marks
 pub mod Steps
 
-from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌, ◌^◌
+from Prim.Native.Nat use bit_and, bit_or, ◌*◌, ◌+◌, ◌<◌, ◌≤◌, ◌/◌, ◌%◌, ◌^◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.pictures.crate.needs use impl-Picture-colours-loop-i-init-goal, impl-Picture-colours-loop-i-preserved-goal,
-  impl-Picture-compare-loop-i-preserved-goal, impl-Picture-compare-returns-clause-same-goal,
-  impl-Table-clear-returns-goal, impl-Table-mark-returns-clause-kept-goal, impl-Table-mark-returns-clause-only-goal,
-  impl-Table-new-returns-goal
-from Rattle.pictures.crate.proofs.Marks use is_set, keeps_marks, marks_it, marks_only, nothing_marked, one_bit, unset
+from Rattle.pictures.crate.needs use impl-Picture-colours-loop-i-init-goal,
+  impl-Picture-colours-loop-i-preserved-goal, impl-Picture-compare-loop-i-preserved-goal,
+  impl-Picture-compare-returns-clause-same-goal, impl-Table-mark-returns-clause-kept-goal,
+  impl-Table-mark-returns-clause-only-goal
+from Rattle.pictures.crate.proofs.Marks use is_set, keeps_marks, marks_it, marks_only, one_bit, unset
 from Rattle.pictures.crate.proofs.Steps use alike, box_grows, box_stays, length-file, nothing_yet, same_or_not, table_grows,
   table_stays
 from Rattle.pictures.specs use BoxSoFar, Marked, TableSoFar, body, colour, header
-from native.Bits use test_bit
-from native.List use get_elem?, length, replicate, set
-from std.Bool use false, true
+from native.List use get_elem?, set
+from std.Bool use true
 from std.List use append-nil, append_assoc, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
-from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
-pub ruleset default_tactic = (auto, append-nil, append_assoc, one_bit, unset, is_set, marks_it, length-file)
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use with_lists
+pub ruleset default_tactic = (auto, append-nil, append_assoc, one_bit, unset, is_set, marks_it, length-file, with_lists, at_bound)
 
 
 pub impl-Picture-compare-loop-i-preserved {𝓁} : impl-Picture-compare-loop-i-preserved-goal {𝓁}
@@ -96,15 +96,6 @@ impl-Picture-colours-loop-i-preserved known =
     omega (known.i.is, next.0),
     subst (λ n. TableSoFar pixels n known.if-mark.count new) (sym known.i.is) next.1,
     omega (known.one.ensures.value, known.i.is, known.loop-i.invariant.3) )
-
-pub impl-Table-new-returns {𝓁} : impl-Table-new-returns-goal {𝓁}
-impl-Table-new-returns known c marked =
-  nothing_marked 262144 c (subst (λ it. Marked it c) known.vec!from_zero.ensures.elements marked)
-
-pub impl-Table-clear-returns {𝓁} : impl-Table-clear-returns-goal {𝓁}
-impl-Table-clear-returns known c marked =
-  let zeros : known.args.self.new.words ≡ replicate (length known.deref_mut.result.old) 0 = grind default_tactic in
-  nothing_marked (length known.deref_mut.result.old) c (subst (λ it. Marked it c) zeros marked)
 
 pub impl-Table-mark-returns-clause-kept {𝓁} : impl-Table-mark-returns-clause-kept-goal {𝓁}
 impl-Table-mark-returns-clause-kept known d was =
