@@ -99,7 +99,7 @@ and compares six pictures pixel by pixel. The clicks fit a map of tiles, such as
 [diskmap](https://github.com/vromanov/diskmap), for which it was made.
 
 ```
-> compare.exe old.exe new.exe sample
+> .\out\compare.exe old.exe new.exe sample
 reference: closed with status 0
 new: closed with status 0
 1-whole: 1264 x 761, 408 colours, the same
@@ -126,7 +126,7 @@ programs have to know `--scan FOLDER` and to print a line `scan_us` with the mic
 work, so the differences are noise:
 
 ```
-> bench.exe old.exe new.exe sample
+> .\out\bench.exe old.exe new.exe sample
 ...\sample, 7 runs of each in turns, and 5 with 200 frames. The middle, and the least..the most:
                                     old                         new                    new/old
 reading the disk, ms                1.5  1.2..1.7               1.3  1.2..1.7           85%
