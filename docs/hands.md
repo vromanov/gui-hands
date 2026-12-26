@@ -31,7 +31,8 @@ in both themes:
 - `sizing` and `stretch` fail if a step isn't drawn within 100 ms. They print the slowest and the mean step.
 - A part of the window that lies off the hidden screen isn't painted there. Before a `picture`, write `size`, which moves the window back.
 - `size` takes about 100 ms itself: `hands` waits for the program to be between two messages, twice.
-- The program gets an empty folder of its own for kept maps, which is deleted after the run. The person's maps are not touched.
+- The program gets an empty folder of its own as `LOCALAPPDATA`, which is deleted after the run, so it neither reads
+  nor changes what you kept there.
   `compare` and `bench` do the same: `driver` starts no program without such a folder, given to it as `LOCALAPPDATA`.
 - The program ends with `hands`, also when `hands` is stopped. They share a job.
 - No step changes files. To change them while the window is open, let the script take `picture ready` and then `until changed.png 30`.
