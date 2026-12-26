@@ -3,13 +3,15 @@
 //! bench OLD.exe NEW.exe FOLDER [RUNS]
 //!
 //! It ends with 0 if both gave the same answers, with 1 if they differ, and with 2 if it could not measure them.
+//! Each run gets an empty folder for what the program keeps, beside bench, so the maps of the person stay as they are and
+//! no run reads what an earlier one kept.
 //!
 //! The summary of the times is in the crate `measure`, with a proof. The rest only talks to Windows and has none.
 
 #![dialect(Rust)]
 #![targets("x86_64-windows")]
 
-use driver::{Program, Usage, Windows, BETWEEN_MOVES};
+use driver::{Data, Program, Usage, Windows, BETWEEN_MOVES};
 use measure::{Summary, summary};
 use std::process::ExitCode;
 use std::time::Instant;
@@ -56,8 +58,9 @@ impl Times {
         }
     }
 
-    fn scan(&mut self, windows: &Windows, folder: &str) -> Result<(), String> {
-        let (printed, usage) = Program::run(windows, self.name, &self.path, &["--scan", folder])?;
+    fn scan(&mut self, windows: &Windows, kept: &str, folder: &str) -> Result<(), String> {
+        let data = Data::new(String::from(kept))?;
+        let (printed, usage) = Program::run(windows, &data, self.name, &self.path, &["--scan", folder])?;
         let mut answer = String::new();
         let mut reading = None;
         for line in printed.lines() {
@@ -81,8 +84,9 @@ impl Times {
         Ok(())
     }
 
-    fn frames(&mut self, windows: &Windows, folder: &str) -> Result<(), String> {
-        let program = Program::start(windows, self.name, &self.path, folder)?;
+    fn frames(&mut self, windows: &Windows, kept: &str, folder: &str) -> Result<(), String> {
+        let data = Data::new(String::from(kept))?;
+        let program = Program::start(windows, &data, self.name, &self.path, folder)?;
         program.resize(1280, 800)?;
         program.settled()?;
         let before: Usage = program.usage()?;
@@ -118,25 +122,27 @@ fn measure(old: &str, new: &str, folder: &str, runs: usize) -> Result<bool, Stri
     let windows = Windows::open()?;
     let folder = windows.folder(folder)?;
     let (mut old, mut new) = (Times::new("old", old), Times::new("new", new));
+    // A path for `std` has `/` alone.
+    let kept = format!("{}/.kept-bench", windows.own_folder()?.replace('\\', "/"));
     // The first run fills Windows' cache and is not counted.
-    Program::run(&windows, "new", &new.path, &["--scan", &folder])?;
+    Program::run(&windows, &Data::new(kept.clone())?, "new", &new.path, &["--scan", &folder])?;
     for run in 0..runs {
         // Each goes first in half of the runs.
         if run % 2 == 0 {
-            old.scan(&windows, &folder)?;
-            new.scan(&windows, &folder)?;
+            old.scan(&windows, &kept, &folder)?;
+            new.scan(&windows, &kept, &folder)?;
         } else {
-            new.scan(&windows, &folder)?;
-            old.scan(&windows, &folder)?;
+            new.scan(&windows, &kept, &folder)?;
+            old.scan(&windows, &kept, &folder)?;
         }
     }
     for run in 0..FRAME_RUNS {
         if run % 2 == 0 {
-            old.frames(&windows, &folder)?;
-            new.frames(&windows, &folder)?;
+            old.frames(&windows, &kept, &folder)?;
+            new.frames(&windows, &kept, &folder)?;
         } else {
-            new.frames(&windows, &folder)?;
-            old.frames(&windows, &folder)?;
+            new.frames(&windows, &kept, &folder)?;
+            old.frames(&windows, &kept, &folder)?;
         }
     }
     println!("{folder}, {runs} runs of each in turns, and {FRAME_RUNS} with {FRAMES} frames. The middle, and the least..the most:");

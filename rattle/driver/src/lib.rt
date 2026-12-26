@@ -1,5 +1,6 @@
 //! Starts other programs, and moves the mouse, presses keys and measures as a person with a clock would. After `hide`,
 //! the programs it starts run on a desktop of their own, so nobody sees a window and nobody's mouse or keyboard is used.
+//! Each one starts with a `Data` folder in place of the person's, so what it keeps never reaches the person's files.
 //!
 //! Nothing here has a proof, so it is in the dialect that checks each index and each sum while it runs.
 
@@ -9,6 +10,9 @@
 use pictures::Picture;
 use std::time::{Duration, Instant};
 use windows::{Function, Library, last_error, text, wide};
+
+/// The variable that says where a program keeps what belongs to the person who uses it.
+const KEPT: &str = "LOCALAPPDATA";
 
 const WM_NULL: usize = 0;
 const WM_CLOSE: usize = 0x10;
@@ -178,7 +182,7 @@ impl Windows {
             self.kernel.get("GetModuleFileNameW").call(&[0, buffer.as_mut_ptr() as usize, buffer.len()])
         } as u32 as usize;
         if length == 0 || length >= buffer.len() {
-            return Err(String::from("The path of compare.exe is too long. Move it to a folder with a shorter path."));
+            return Err(String::from("The path of this program is too long. Move it to a folder with a shorter path."));
         }
         let whole = text(&buffer);
         match whole.rfind('\\') {
@@ -188,13 +192,14 @@ impl Windows {
     }
 
     /// Sets a variable of this program's environment. A program that it starts later takes it with it.
-    pub fn set_variable(&self, name: &str, value: &str) -> Result<(), String> {
+    fn set_variable(&self, name: &str, value: &str) -> Result<(), String> {
+        let name_text = name;
         let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
         let units: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
         let is_set = unsafe {
             self.kernel.get("SetEnvironmentVariableW").call(&[name.as_ptr() as usize, units.as_ptr() as usize])
         } as u32 != 0;
-        if is_set { Ok(()) } else { Err(format!("Windows did not set the folder for kept maps to {value}.")) }
+        if is_set { Ok(()) } else { Err(format!("Windows did not set the variable {name_text} to {value}.")) }
     }
 
     pub fn save(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
@@ -202,6 +207,37 @@ impl Windows {
             Ok(()) => Ok(()),
             Err(error) => Err(format!("{path} can't be written: {error}. Close the program that has it open, and try again.")),
         }
+    }
+}
+
+/// The folder that a started program keeps its files in, in place of the person's own. It is empty when made, and goes away
+/// with this value. A program can't be started without one.
+pub struct Data {
+    path: String,
+}
+
+impl Data {
+    /// Makes the folder at `path` anew and empty. Whatever was there is deleted.
+    pub fn new(path: String) -> Result<Data, String> {
+        remove(&path).map_err(|error| format!("could not remove {path}: {error}. Close what uses it, and try again."))?;
+        std::fs::create_dir_all(&path).map_err(|error| format!("could not make {path}: {error}. Give another folder."))?;
+        Ok(Data { path })
+    }
+}
+
+impl Drop for Data {
+    fn drop(&mut self) {
+        if let Err(error) = remove(&self.path) {
+            eprintln!("could not remove {}: {error}. Delete it by hand.", self.path);
+        }
+    }
+}
+
+/// Takes away a folder and all in it, if it is there.
+fn remove(path: &str) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -241,6 +277,8 @@ pub struct Program<'a> {
     window: usize,
     /// Whether the left button of the mouse is held, by `press`.
     held: bool,
+    /// Kept as long as the program runs: it writes there.
+    _data: &'a Data,
 }
 
 impl Drop for Program<'_> {
@@ -258,8 +296,12 @@ impl Drop for Program<'_> {
 
 impl<'a> Program<'a> {
     /// Starts the program with these arguments. What it prints goes to the handle `output`, if that isn't 0.
-    fn create(windows: &'a Windows, name: &'a str, path: &str, arguments: &[&str], output: usize) -> Result<Program<'a>, String> {
+    fn create(
+        windows: &'a Windows, data: &'a Data, name: &'a str, path: &str, arguments: &[&str], output: usize,
+    ) -> Result<Program<'a>, String> {
         let kernel = windows.kernel;
+        // The program that starts here takes this environment with it.
+        windows.set_variable(KEPT, &data.path)?;
         let path = windows.whole_path(path)?;
         let (application, mut command) = (wide(&path), command_line(&path, arguments));
         // STARTUPINFOW, whose first field is its size, and PROCESS_INFORMATION: two handles, then two numbers of 32 bits.
@@ -285,7 +327,7 @@ impl<'a> Program<'a> {
             return Err(format!("The {name} program {path} didn't start. {} Give the path of a program.", reason(kernel)));
         }
         let id = started[2] as u32;
-        let program = Program { windows, name, process: started[0] as usize, id, window: 0, held: false };
+        let program = Program { windows, name, process: started[0] as usize, id, window: 0, held: false, _data: data };
         let thread = started[1] as usize;
         // It waits until it is in the job, so there is no moment in which it could outlive this program.
         let is_ours = unsafe { kernel.get("AssignProcessToJobObject").call(&[windows.job, program.process]) } as u32 != 0;
@@ -303,7 +345,9 @@ impl<'a> Program<'a> {
     }
 
     /// Runs the program to its end, and gives what it printed and what it used.
-    pub fn run(windows: &'a Windows, name: &'a str, path: &str, arguments: &[&str]) -> Result<(String, Usage), String> {
+    pub fn run(
+        windows: &'a Windows, data: &'a Data, name: &'a str, path: &str, arguments: &[&str],
+    ) -> Result<(String, Usage), String> {
         let kernel = windows.kernel;
         // SECURITY_ATTRIBUTES: its size, no descriptor, and that a started program gets the handle too.
         let inherited = [24u64, 0, 1];
@@ -317,7 +361,7 @@ impl<'a> Program<'a> {
         if !is_made {
             return Err(format!("Windows gave no pipe for what the {name} program prints. {}", reason(kernel)));
         }
-        let program = Program::create(windows, name, path, arguments, ends[1]);
+        let program = Program::create(windows, data, name, path, arguments, ends[1]);
         unsafe { kernel.get("CloseHandle").call(&[ends[1]]) };
         let mut printed = Vec::new();
         if program.is_ok() {
@@ -386,13 +430,17 @@ impl<'a> Program<'a> {
     }
 
     /// Starts the program on the folder and waits for its window.
-    pub fn start(windows: &'a Windows, name: &'a str, path: &str, folder: &str) -> Result<Program<'a>, String> {
-        Program::open(windows, name, path, &[folder])
+    pub fn start(
+        windows: &'a Windows, data: &'a Data, name: &'a str, path: &str, folder: &str,
+    ) -> Result<Program<'a>, String> {
+        Program::open(windows, data, name, path, &[folder])
     }
 
     /// Starts the program with these arguments and waits for its window.
-    pub fn open(windows: &'a Windows, name: &'a str, path: &str, arguments: &[&str]) -> Result<Program<'a>, String> {
-        let mut program = Program::create(windows, name, path, arguments, 0)?;
+    pub fn open(
+        windows: &'a Windows, data: &'a Data, name: &'a str, path: &str, arguments: &[&str],
+    ) -> Result<Program<'a>, String> {
+        let mut program = Program::create(windows, data, name, path, arguments, 0)?;
         let start = Instant::now();
         while program.window == 0 {
             if program.has_ended(50) {
