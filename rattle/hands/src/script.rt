@@ -21,6 +21,9 @@ pub enum Step {
     Theme { light: bool },
     Scale { percent: u32 },
     Still,
+    Wait { milliseconds: u64 },
+    /// Waits, at most this long, until the window looks like a picture of this run, or like a file.
+    Until { other: String, seconds: u64 },
     Picture(String),
     /// The picture of this name has to be the same as another picture, or as a file.
     Same { name: String, other: String },
@@ -165,6 +168,22 @@ fn step(line: &str) -> Result<Option<Step>, String> {
             Step::Scale { percent: percent as u32 }
         }
         "still" => none(Step::Still)?,
+        "wait" => {
+            let [milliseconds] = numbers(&rest, "wait MILLISECONDS")?;
+            if !(1..=600_000).contains(&milliseconds) {
+                return Err(String::from("one `wait` is 1 to 600000 milliseconds"));
+            }
+            Step::Wait { milliseconds: milliseconds as u64 }
+        }
+        "until" => {
+            let wrong = || String::from("write it as `until NAME SECONDS`, with the limit of the wait, 1 to 3600 seconds");
+            let [other, seconds] = rest[..] else { return Err(wrong()) };
+            let seconds: u64 = seconds.parse().map_err(|_| wrong())?;
+            if !(1..=3600).contains(&seconds) {
+                return Err(wrong());
+            }
+            Step::Until { other: String::from(other), seconds }
+        }
         "picture" => match rest[..] {
             [name] if !name.contains(['/', '\\']) => Step::Picture(String::from(name)),
             _ => return Err(String::from("write it as `picture NAME`, a name with no folder")),
@@ -176,7 +195,7 @@ fn step(line: &str) -> Result<Option<Step>, String> {
         _ => {
             return Err(format!(
                 "there is no step \"{word}\". The steps are run, size, key, type, move, press, release, click, right, leave, wheel, \
-                 theme, scale, still, picture, same, differs and close"
+                 theme, scale, still, wait, until, picture, same, differs and close"
             ));
         }
     };
@@ -196,11 +215,16 @@ pub fn read(text: &str) -> Result<Vec<(usize, Step)>, String> {
             return Err(format!("line {number}: no program runs here. Write `run PROGRAM.exe` before this line."));
         }
         // A name of a picture is one that a line above takes. The other one can also be a file.
-        if let Step::Same { name, other } | Step::Differs { name, other } = &found {
+        let compared = match &found {
+            Step::Same { name, other } | Step::Differs { name, other } => Some((Some(name), other)),
+            Step::Until { other, .. } => Some((None, other)),
+            _ => None,
+        };
+        if let Some((name, other)) = compared {
             let is_unknown = |one: &String| !taken.contains(one);
-            if is_unknown(name) || (is_unknown(other) && !other.ends_with(".png")) {
+            if name.is_some_and(is_unknown) || (is_unknown(other) && !other.ends_with(".png")) {
                 return Err(format!(
-                    "line {number}: no line above takes such a picture. Write `picture NAME` first, or give a file that ends in .png as the second word."
+                    "line {number}: no line above takes such a picture. Write `picture NAME` first, or give a file that ends in .png to compare with."
                 ));
             }
         }

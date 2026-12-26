@@ -5,7 +5,7 @@
 //!
 //! `picture NAME` saves NAME.png in FOLDER, which is `hands/SCRIPT'S NAME` beside this program if it isn't given. The
 //! program gets an empty folder of its own for its kept maps, so the maps of the person are never read or written.
-//! It ends with 0 if all is as the script asks, with 1 if a `same`, a `differs` or a `still` failed or the program did,
+//! It ends with 0 if all is as the script asks, with 1 if a `same`, a `differs`, a `still` or an `until` failed or the program did,
 //! and with 2 if the script is wrong.
 //!
 //! It only talks to Windows and has no proof, so it is in the dialect that checks each index and each sum while it runs.
@@ -21,10 +21,24 @@ use driver::{Program, Windows, STILL};
 use pictures::{Difference, Picture};
 use script::Step;
 use std::process::ExitCode;
+use std::time::{Duration, Instant};
 
 /// The variable that says where a program keeps what belongs to the person who uses it.
 const KEPT: &str = "LOCALAPPDATA";
 const NAME: &str = "tested";
+/// How often `until` looks, in milliseconds.
+const LOOK_AGAIN: u64 = 100;
+
+/// How two pictures differ, or `None` if they are the same.
+fn how_differ(one: &Picture, two: &Picture) -> Option<String> {
+    let (difference, steps) = one.compare(two);
+    steps.forget();
+    match difference {
+        Difference::Same => None,
+        Difference::Size => Some(format!("in size: {} x {} and {} x {}", one.width(), one.height(), two.width(), two.height())),
+        Difference::Inside(area) => Some(format!("in the box ({}, {}, {}, {})", area.left, area.top, area.right, area.bottom)),
+    }
+}
 
 /// Why the run ended before the end of the script.
 enum Stop {
@@ -69,20 +83,40 @@ impl Run {
     /// Whether two pictures are the same, as `same` or `differs` asks.
     fn check(&mut self, line: usize, name: &str, other: &str, is_same: bool) -> Result<(), Stop> {
         let (one, two) = (self.find(line, name)?, self.find(line, other)?);
-        let (difference, steps) = one.compare(&two);
-        steps.forget();
         self.checks += 1;
-        let found = match difference {
-            Difference::Same => None,
-            Difference::Size => Some(format!("in size: {} x {} and {} x {}", one.width(), one.height(), two.width(), two.height())),
-            Difference::Inside(area) => Some(format!("in the box ({}, {}, {}, {})", area.left, area.top, area.right, area.bottom)),
-        };
-        match (found, is_same) {
+        match (how_differ(&one, &two), is_same) {
             (Some(how), true) => self.fail(line, format!("{name} and {other} differ {how}.")),
             (None, false) => self.fail(line, format!("{name} and {other} are the same, and they have to differ.")),
             _ => {}
         }
         Ok(())
+    }
+
+    /// Saves a picture in the folder of the run, and gives its path.
+    fn save(&self, line: usize, name: &str, picture: &Picture) -> Result<String, Stop> {
+        let image = png::Image { width: picture.width(), height: picture.height(), pixels: picture.pixels().clone() };
+        let path = format!("{}/{name}.png", self.out);
+        std::fs::write(&path, png::write(&image))
+            .map_err(|error| Stop::Script(format!("line {line}: {path} can't be written: {error}.")))?;
+        Ok(path)
+    }
+
+    /// Looks at the window until it is like the other picture. After the limit it says what it waited for, and keeps what
+    /// it saw last.
+    fn until(&mut self, line: usize, program: &mut Program<'_>, other: &str, seconds: u64) -> Result<(), Stop> {
+        let expected = self.find(line, other)?;
+        self.checks += 1;
+        let start = Instant::now();
+        loop {
+            let now = program.picture().map_err(|error| Stop::Program(format!("line {line}: {error}")))?;
+            let Some(how) = how_differ(&now, &expected) else { return Ok(()) };
+            if start.elapsed() >= Duration::from_secs(seconds) {
+                let path = self.save(line, &format!("until-line-{line}"), &now)?;
+                self.fail(line, format!("waited {seconds} s for the window to look like {other}. It still differs {how}. What it shows is in {path}."));
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(LOOK_AGAIN));
+        }
     }
 
     fn close(&mut self, line: usize, program: Program<'_>) {
@@ -154,14 +188,16 @@ impl Run {
                     self.fail(line, format!("the window still changes after {} s.", STILL / 1000));
                 }
             }
+            Step::Wait { milliseconds } => std::thread::sleep(Duration::from_millis(*milliseconds)),
+            Step::Until { other, seconds } => {
+                program.fits().map_err(|error| Stop::Script(format!("line {line}: {error} Write `size` with such a size before this line.")))?;
+                self.until(line, program, other, *seconds)?;
+            }
             Step::Picture(name) => {
                 program.fits().map_err(|error| Stop::Script(format!("line {line}: {error} Write `size` with such a size before this line.")))?;
                 let picture = program.picture().map_err(ended)?;
-                let image = png::Image { width: picture.width(), height: picture.height(), pixels: picture.pixels().clone() };
-                let path = format!("{}/{name}.png", self.out);
-                std::fs::write(&path, png::write(&image))
-                    .map_err(|error| Stop::Script(format!("line {line}: {path} can't be written: {error}.")))?;
-                println!("line {line}: saved {path}, {} x {}", image.width, image.height);
+                let path = self.save(line, name, &picture)?;
+                println!("line {line}: saved {path}, {} x {}", picture.width(), picture.height());
                 self.pictures.push((name.clone(), picture));
             }
             Step::Run { .. } | Step::Same { .. } | Step::Differs { .. } | Step::Close => {}
