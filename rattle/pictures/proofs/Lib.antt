@@ -10,8 +10,7 @@ from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
 from Rattle.pictures.crate.needs use impl-Picture-colours-loop-i-init-goal,
   impl-Picture-colours-loop-i-preserved-goal, impl-Picture-compare-loop-i-preserved-goal,
-  impl-Picture-compare-returns-clause-same-goal, impl-Table-mark-returns-clause-kept-goal,
-  impl-Table-mark-returns-clause-only-goal
+  impl-Picture-compare-returns-clause-same-goal, impl-Table-mark-returns-clause-only-goal
 from Rattle.pictures.crate.proofs.Marks use is_set, keeps_marks, marks_it, marks_only, one_bit, unset
 from Rattle.pictures.crate.proofs.Steps use alike, box_grows, box_stays, length-file, nothing_yet, same_or_not, table_grows,
   table_stays
@@ -23,7 +22,7 @@ from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use with_lists
-pub ruleset default_tactic = (auto, append-nil, append_assoc, one_bit, unset, is_set, marks_it, length-file, with_lists, at_bound)
+pub ruleset default_tactic = (auto, append-nil, append_assoc, one_bit, unset, is_set, marks_it, length-file, with_lists, at_bound, keeps_marks)
 
 
 pub impl-Picture-compare-loop-i-preserved {𝓁} : impl-Picture-compare-loop-i-preserved-goal {𝓁}
@@ -96,16 +95,6 @@ impl-Picture-colours-loop-i-preserved known =
     omega (known.i.is, next.0),
     subst (λ n. TableSoFar pixels n known.if-mark.count new) (sym known.i.is) next.1,
     omega (known.one.ensures.value, known.i.is, known.loop-i.invariant.3) )
-
-pub impl-Table-mark-returns-clause-kept {𝓁} : impl-Table-mark-returns-clause-kept-goal {𝓁}
-impl-Table-mark-returns-clause-kept known d was =
-  let words = known.args.self.old.words in
-  let c = known.args.colour in
-  let word = known.element-value.value in
-  let bit : known.bit.result ≡ 2 ^ (c % 64) = known.bit.is ∙ one_bit (c % 64) omega in
-  let at_c : get_elem? words (c / 64) ≡ some word = grind default_tactic in
-  let new : known.args.self.new.words ≡ set words (c / 64) (bit_or word (2 ^ (c % 64))) = grind (default_tactic, bit) in
-  subst (λ it. Marked it d) (sym new) (keeps_marks words c word at_c d was)
 
 pub impl-Table-mark-returns-clause-only {𝓁} : impl-Table-mark-returns-clause-only-goal {𝓁}
 impl-Table-mark-returns-clause-only known d is =
