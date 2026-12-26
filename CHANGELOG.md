@@ -14,6 +14,11 @@ The first version that others can use.
 - `bench`: runs two versions of a program in turns and prints time and memory.
 - The Apache License 2.0.
 
+### Fixed
+
+- A busy computer could make `hands`, `compare` and `bench` drive a window of Windows in place of the program's own:
+  inputs did nothing and the window did not close.
+
 ### Changed
 
 - The crates lie in `crates/`.

@@ -68,6 +68,8 @@ const ENDS_WITH_US: u64 = 0x3000;
 const CREATE_SUSPENDED: usize = 4;
 const DIRECTORY: u32 = 0x10;
 const INVALID: u32 = 0xffffffff;
+const GWL_EXSTYLE: usize = -20isize as usize;
+const WS_EX_NOACTIVATE: u32 = 0x08000000;
 
 /// Windows' functions, found once, and the job that the started programs belong to.
 pub struct Windows {
@@ -497,11 +499,14 @@ impl<'a> Program<'a> {
         Ok(())
     }
 
-    /// Its first visible window, or 0.
+    /// Its first visible window that can take the focus, or 0. Windows puts windows of its own into a program, such as
+    /// the indicator of the keyboard's language. They never take the focus, and they lie above the program's window: a
+    /// caller that looks late would drive one of them, and the program would get nothing.
     fn find_window(&self) -> usize {
         let user = self.windows.user;
         let (next, owner_of, is_visible) =
             (user.get("FindWindowExW"), user.get("GetWindowThreadProcessId"), user.get("IsWindowVisible"));
+        let style_of = user.get("GetWindowLongPtrW");
         let mut window = 0;
         // While windows come and go, the walk can turn in a circle. So it has an end, and the caller tries again.
         for _ in 0..100000 {
@@ -512,7 +517,8 @@ impl<'a> Program<'a> {
                     return 0;
                 }
                 owner_of.call(&[window, owner.as_mut_ptr() as usize]);
-                if owner[0] == self.id && is_visible.call(&[window]) as u32 != 0 {
+                let is_shown = owner[0] == self.id && is_visible.call(&[window]) as u32 != 0;
+                if is_shown && style_of.call(&[window, GWL_EXSTYLE]) as u32 & WS_EX_NOACTIVATE == 0 {
                     return window;
                 }
             }

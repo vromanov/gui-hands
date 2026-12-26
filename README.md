@@ -192,7 +192,8 @@ step that no theorem covers, and Windows. See [docs/promises.md](docs/promises.m
 ## Limits
 
 - Tried on Windows 11 on one desktop computer only.
-- One run of `hands` in about 65 failed and did not repeat: inputs did nothing and the window did not close.
+- One run of `hands` in about 65 once failed: inputs did nothing and the window did not close. One cause with these
+  signs is fixed, but it is not shown that it was the cause of that run.
 - Messages are posted to the window. A real mouse, an input method and a UAC prompt don't happen. What a hidden
   desktop can't show is listed in [docs/hands.md](docs/hands.md).
 - A part of a window that lies beyond the screen isn't painted.

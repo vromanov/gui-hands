@@ -50,8 +50,13 @@ What a hidden desktop can't show:
 | an input method (IME) | `type` posts finished characters. Composing and its window don't happen | from how it posts them. No input method was tried |
 | a UAC prompt | it belongs to another desktop | not tried: tests ask for no rights |
 
-One run of about 65 failed: inputs did nothing and the window did not close. 40 runs in a row after it passed, and the cause is not
-known. A failed run that doesn't repeat is to be reported with its whole output.
+`hands` drives the first visible window of the program that can take the focus. Windows puts windows of its own into
+a program, such as the indicator of the keyboard's language, and they never take the focus. So a program whose own
+window never takes the focus (`WS_EX_NOACTIVATE`) can't be driven.
+
+One run of about 65 once failed: inputs did nothing and the window did not close. With a late search for the window
+`hands` picked such a window of Windows and failed in this way every time, and that is fixed. Whether it was the
+cause of that run is not known. A failed run that doesn't repeat is to be reported with its whole output.
 
 ## Compare two versions
 
