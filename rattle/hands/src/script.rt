@@ -1,0 +1,219 @@
+//! The lines of a script. All of them are read before anything starts, so a script with a mistake does nothing at all.
+
+#![dialect(Rust)]
+
+/// What one line asks for.
+pub enum Step {
+    Run { program: String, arguments: Vec<String> },
+    Size { width: usize, height: usize },
+    /// `virtual_key` with the keys that are held while it goes down.
+    Key { virtual_key: u8, shift: bool, control: bool },
+    Type(String),
+    Move { x: i32, y: i32 },
+    Press { x: i32, y: i32 },
+    Release { x: i32, y: i32 },
+    Click { x: i32, y: i32 },
+    Right { x: i32, y: i32 },
+    /// Steps of the wheel as the engine counts them: above 0 it is turned toward the person.
+    Wheel { x: i32, y: i32, steps: i32 },
+    Theme { light: bool },
+    Scale { percent: u32 },
+    Still,
+    Picture(String),
+    /// The picture of this name has to be the same as another picture, or as a file.
+    Same { name: String, other: String },
+    Differs { name: String, other: String },
+    Close,
+}
+
+const KEYS: [(&str, u8); 18] = [
+    ("Tab", 0x09), ("Enter", 0x0d), ("Space", 0x20), ("Esc", 0x1b), ("Backspace", 0x08), ("Delete", 0x2e), ("Up", 0x26),
+    ("Down", 0x28), ("Left", 0x25), ("Right", 0x27), ("Home", 0x24), ("End", 0x23), ("PageUp", 0x21), ("PageDown", 0x22),
+    ("F1", 0x70), ("F2", 0x71), ("F5", 0x74), ("Insert", 0x2d),
+];
+
+fn key(word: &str) -> Result<Step, String> {
+    let (mut name, mut shift, mut control) = (word, false, false);
+    loop {
+        if let Some(rest) = name.strip_prefix("Shift+") {
+            (name, shift) = (rest, true);
+        } else if let Some(rest) = name.strip_prefix("Ctrl+") {
+            (name, control) = (rest, true);
+        } else {
+            break;
+        }
+    }
+    if let Some(&(_, virtual_key)) = KEYS.iter().find(|(known, _)| *known == name) {
+        return Ok(Step::Key { virtual_key, shift, control });
+    }
+    // A letter or a digit has its own number as a capital.
+    match name.as_bytes() {
+        [one] if one.is_ascii_alphanumeric() => Ok(Step::Key { virtual_key: one.to_ascii_uppercase(), shift, control }),
+        _ => {
+            let names: Vec<&str> = KEYS.iter().map(|(known, _)| *known).collect();
+            Err(format!(
+                "there is no key \"{word}\". Write one of {}, a letter or a digit, with Shift+ or Ctrl+ in front if it is held",
+                names.join(", ")
+            ))
+        }
+    }
+}
+
+fn numbers<const N: usize>(rest: &[&str], form: &str) -> Result<[i32; N], String> {
+    let wrong = || format!("write it as `{form}`, with whole numbers");
+    if rest.len() != N {
+        return Err(wrong());
+    }
+    let mut out = [0i32; N];
+    for i in 0..N {
+        out[i] = rest[i].parse().map_err(|_| wrong())?;
+    }
+    Ok(out)
+}
+
+fn two_names(rest: &[&str], form: &str) -> Result<(String, String), String> {
+    match rest {
+        [name, other] => Ok((String::from(*name), String::from(*other))),
+        _ => Err(format!("write it as `{form}`")),
+    }
+}
+
+/// The words of `run`: a space divides them, unless it stands between quotes. A `#` outside quotes starts a remark.
+fn words(text: &str) -> Result<Vec<String>, String> {
+    let (mut found, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for letter in text.chars() {
+        if letter == '"' {
+            (quoted, any) = (!quoted, true);
+        } else if !quoted && letter == '#' {
+            break;
+        } else if !quoted && letter.is_whitespace() {
+            if any {
+                found.push(std::mem::take(&mut word));
+                any = false;
+            }
+        } else {
+            word.push(letter);
+            any = true;
+        }
+    }
+    if quoted {
+        return Err(String::from("a quote is not closed. Write `\"` behind the last word of it"));
+    }
+    if any {
+        found.push(word);
+    }
+    Ok(found)
+}
+
+fn step(line: &str) -> Result<Option<Step>, String> {
+    let text = line.trim();
+    if text.is_empty() || text.starts_with('#') {
+        return Ok(None);
+    }
+    let (word, after) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
+    // The text to type is all that stands behind the word, so it can hold a `#`.
+    if word == "type" {
+        return if after.is_empty() { Err(String::from("write it as `type TEXT`")) } else { Ok(Some(Step::Type(after.trim_start().to_string()))) };
+    }
+    let rest: Vec<&str> = after.split('#').next().unwrap_or("").split_whitespace().collect();
+    let none = |step: Step| if rest.is_empty() { Ok(step) } else { Err(format!("write `{word}` alone")) };
+    let found = match word {
+        "run" => {
+            let mut found = words(after)?;
+            if found.is_empty() {
+                return Err(String::from("write it as `run PROGRAM.exe ARGUMENT...`"));
+            }
+            let program = found.remove(0);
+            Step::Run { program, arguments: found }
+        }
+        "size" => {
+            let [width, height] = numbers(&rest, "size WIDTH HEIGHT")?;
+            if width < 100 || height < 100 || width > 8000 || height > 8000 {
+                return Err(String::from("a side of a window is 100 to 8000 pixels"));
+            }
+            Step::Size { width: width as usize, height: height as usize }
+        }
+        "key" => match rest[..] {
+            [name] => key(name)?,
+            _ => return Err(String::from("write it as `key NAME`, such as `key Shift+Tab`")),
+        },
+        "move" => numbers(&rest, "move X Y").map(|[x, y]| Step::Move { x, y })?,
+        "press" => numbers(&rest, "press X Y").map(|[x, y]| Step::Press { x, y })?,
+        "release" => numbers(&rest, "release X Y").map(|[x, y]| Step::Release { x, y })?,
+        "click" => numbers(&rest, "click X Y").map(|[x, y]| Step::Click { x, y })?,
+        "right" => numbers(&rest, "right X Y").map(|[x, y]| Step::Right { x, y })?,
+        "wheel" => {
+            let [x, y, steps] = numbers(&rest, "wheel X Y STEPS")?;
+            // What one message of Windows can say.
+            if !(-200..=200).contains(&steps) {
+                return Err(String::from("one turn of the wheel is -200 to 200 steps"));
+            }
+            Step::Wheel { x, y, steps }
+        }
+        "theme" => match rest[..] {
+            ["light"] => Step::Theme { light: true },
+            ["dark"] => Step::Theme { light: false },
+            _ => return Err(String::from("write `theme light` or `theme dark`")),
+        },
+        "scale" => {
+            let [percent] = numbers(&rest, "scale PERCENT")?;
+            if !(100..=500).contains(&percent) {
+                return Err(String::from("a scale is 100 to 500 percent"));
+            }
+            Step::Scale { percent: percent as u32 }
+        }
+        "still" => none(Step::Still)?,
+        "picture" => match rest[..] {
+            [name] if !name.contains(['/', '\\']) => Step::Picture(String::from(name)),
+            _ => return Err(String::from("write it as `picture NAME`, a name with no folder")),
+        },
+        "same" => two_names(&rest, "same NAME OTHER").map(|(name, other)| Step::Same { name, other })?,
+        "differs" => two_names(&rest, "differs NAME OTHER").map(|(name, other)| Step::Differs { name, other })?,
+        "close" => none(Step::Close)?,
+        _ => {
+            return Err(format!(
+                "there is no step \"{word}\". The steps are run, size, key, type, move, press, release, click, right, wheel, \
+                 theme, scale, still, picture, same, differs and close"
+            ));
+        }
+    };
+    Ok(Some(found))
+}
+
+/// The steps with the number of their line. An error names the first line that is wrong, and what to write there.
+pub fn read(text: &str) -> Result<Vec<(usize, Step)>, String> {
+    let mut steps = Vec::new();
+    let mut is_running = false;
+    let mut taken: Vec<String> = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let number = i + 1;
+        let Some(found) = step(line).map_err(|reason| format!("line {number}: {reason}."))? else { continue };
+        let needs_program = !matches!(found, Step::Run { .. } | Step::Same { .. } | Step::Differs { .. });
+        if needs_program && !is_running {
+            return Err(format!("line {number}: no program runs here. Write `run PROGRAM.exe` before this line."));
+        }
+        // A name of a picture is one that a line above takes. The other one can also be a file.
+        if let Step::Same { name, other } | Step::Differs { name, other } = &found {
+            let is_unknown = |one: &String| !taken.contains(one);
+            if is_unknown(name) || (is_unknown(other) && !other.ends_with(".png")) {
+                return Err(format!(
+                    "line {number}: no line above takes such a picture. Write `picture NAME` first, or give a file that ends in .png as the second word."
+                ));
+            }
+        }
+        match &found {
+            Step::Picture(name) => taken.push(name.clone()),
+            Step::Run { .. } if is_running => {
+                return Err(format!("line {number}: a program still runs. Write `close` before this line."));
+            }
+            Step::Run { .. } => is_running = true,
+            Step::Close => is_running = false,
+            _ => {}
+        }
+        steps.push((number, found));
+    }
+    if steps.is_empty() {
+        return Err(String::from("the script has no steps. Start it with `run PROGRAM.exe`."));
+    }
+    Ok(steps)
+}

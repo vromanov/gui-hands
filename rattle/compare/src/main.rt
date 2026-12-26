@@ -2,6 +2,7 @@
 //!
 //! compare REFERENCE.exe NEW.exe FOLDER
 //!
+//! Both run on a hidden desktop, so nobody sees a window, and the person's mouse and keyboard stay free.
 //! It saves the pictures beside itself, such as 1-whole-reference.bmp and 1-whole-new.bmp.
 //! Each program gets an empty folder of its own for its kept maps, so that the maps of the person are never read or
 //! written, and neither program sees what the other kept.
@@ -63,8 +64,10 @@ fn forget(data: &str) -> Result<(), String> {
 
 /// Compares the two programs, and says how many pictures differ.
 fn compare(reference: &str, new: &str, folder: &str) -> Result<usize, String> {
-    let windows = Windows::open()?;
+    let mut windows = Windows::open()?;
     let folder = windows.folder(folder)?;
+    // Both windows open on a desktop that nobody sees.
+    windows.hide()?;
     let out = windows.own_folder()?;
     // A path for `std` has `/` alone.
     let data = out.replace('\\', "/");

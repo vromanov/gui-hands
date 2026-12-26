@@ -114,6 +114,16 @@ impl Picture {
         self.height
     }
 
+    /// The pixels, row by row from the top, each as `0x00RRGGBB`.
+    /// Steps: constant.
+    /// Memory: none.
+    pub fn pixels(&self) -> &Vec<u32>
+        ensures { result.now ≡ self.now.pixels }
+        spec { λ run. limited_to (λ _ _. no_effects) this-clauses run }
+    {
+        &self.pixels
+    }
+
     /// Whether two pictures are the same, and the smallest box around the pixels that differ.
     /// Steps: one for each pixel.
     /// Memory: none.

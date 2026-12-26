@@ -1,0 +1,238 @@
+//! A mouse and a keyboard that nobody has to lend: it starts a program on a desktop that nobody sees, plays the lines of
+//! a script to it, and says what came out.
+//!
+//! hands SCRIPT [FOLDER]
+//!
+//! `picture NAME` saves NAME.png in FOLDER, which is `hands/SCRIPT'S NAME` beside this program if it isn't given. The
+//! program gets an empty folder of its own for its kept maps, so the maps of the person are never read or written.
+//! It ends with 0 if all is as the script asks, with 1 if a `same`, a `differs` or a `still` failed or the program did,
+//! and with 2 if the script is wrong.
+//!
+//! It only talks to Windows and has no proof, so it is in the dialect that checks each index and each sum while it runs.
+//! Whether two pictures are the same is decided in the crate `pictures`, with proofs.
+
+#![dialect(Rust)]
+#![targets("x86_64-windows")]
+
+mod png;
+mod script;
+
+use driver::{Program, Windows, STILL};
+use pictures::{Difference, Picture};
+use script::Step;
+use std::process::ExitCode;
+
+/// The variable that says where a program keeps what belongs to the person who uses it.
+const KEPT: &str = "LOCALAPPDATA";
+const NAME: &str = "tested";
+
+/// Why the run ended before the end of the script.
+enum Stop {
+    /// The script asks for something that can't be done.
+    Script(String),
+    /// The program ended or stopped answering.
+    Program(String),
+}
+
+struct Run {
+    /// Where the pictures go.
+    out: String,
+    /// Where the script is, which the paths of expected pictures start from.
+    home: String,
+    pictures: Vec<(String, Picture)>,
+    checks: usize,
+    failed: usize,
+}
+
+impl Run {
+    fn fail(&mut self, line: usize, what: String) {
+        self.failed += 1;
+        println!("FAILED line {line}: {what}");
+    }
+
+    /// The picture of this name that the run took, or the file of this path.
+    fn find(&self, line: usize, name: &str) -> Result<Picture, Stop> {
+        let pixels = |picture: &Picture| Picture::new(picture.width(), picture.height(), picture.pixels().clone());
+        // The last picture of a name is the one that its file holds.
+        let taken = self.pictures.iter().rev().find(|(known, _)| known == name).and_then(|(_, picture)| pixels(picture));
+        if let Some(picture) = taken {
+            return Ok(picture);
+        }
+        let path = format!("{}{name}", self.home);
+        let wrong = |why: String| Stop::Script(format!("line {line}: {why} Write the name of a picture of this run, or a file that `picture` saved."));
+        let bytes = std::fs::read(&path).map_err(|error| wrong(format!("{path} can't be read: {error}.")))?;
+        png::read(&bytes)
+            .and_then(|image| Picture::new(image.width, image.height, image.pixels))
+            .ok_or_else(|| wrong(format!("{path} is no picture that hands saved.")))
+    }
+
+    /// Whether two pictures are the same, as `same` or `differs` asks.
+    fn check(&mut self, line: usize, name: &str, other: &str, is_same: bool) -> Result<(), Stop> {
+        let (one, two) = (self.find(line, name)?, self.find(line, other)?);
+        let (difference, steps) = one.compare(&two);
+        steps.forget();
+        self.checks += 1;
+        let found = match difference {
+            Difference::Same => None,
+            Difference::Size => Some(format!("in size: {} x {} and {} x {}", one.width(), one.height(), two.width(), two.height())),
+            Difference::Inside(area) => Some(format!("in the box ({}, {}, {}, {})", area.left, area.top, area.right, area.bottom)),
+        };
+        match (found, is_same) {
+            (Some(how), true) => self.fail(line, format!("{name} and {other} differ {how}.")),
+            (None, false) => self.fail(line, format!("{name} and {other} are the same, and they have to differ.")),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn close(&mut self, line: usize, program: Program<'_>) {
+        match program.close() {
+            Ok(0) => {}
+            Ok(status) => self.fail(line, format!("the program ended with status {status}.")),
+            Err(error) => self.fail(line, error),
+        }
+    }
+
+    fn play<'a>(&mut self, windows: &'a Windows, steps: &[(usize, Step)]) -> Result<(), Stop> {
+        let mut program: Option<Program<'a>> = None;
+        let mut last = 0;
+        for (line, step) in steps {
+            let line = *line;
+            last = line;
+            match step {
+                Step::Run { program: path, arguments } => {
+                    let arguments: Vec<&str> = arguments.iter().map(|one| one.as_str()).collect();
+                    let started = Program::open(windows, NAME, path, &arguments);
+                    program = Some(started.map_err(|error| Stop::Script(format!("line {line}: {error}")))?);
+                }
+                Step::Same { name, other } => self.check(line, name, other, true)?,
+                Step::Differs { name, other } => self.check(line, name, other, false)?,
+                Step::Close => {
+                    if let Some(program) = program.take() {
+                        self.close(line, program);
+                    }
+                }
+                _ => {
+                    let Some(program) = program.as_mut() else {
+                        return Err(Stop::Script(format!("line {line}: no program runs here. Write `run PROGRAM.exe` before this line.")));
+                    };
+                    self.act(line, program, step)?;
+                }
+            }
+        }
+        // A script that ends with its program open closes it.
+        if let Some(program) = program.take() {
+            self.close(last, program);
+        }
+        Ok(())
+    }
+
+    fn act(&mut self, line: usize, program: &mut Program<'_>, step: &Step) -> Result<(), Stop> {
+        let ended = |error: String| Stop::Program(format!("line {line}: {error}"));
+        match step {
+            Step::Size { width, height } => program
+                .size_inside(*width, *height)
+                .map_err(|error| Stop::Script(format!("line {line}: {error} Write a size that it can have.")))?,
+            Step::Key { virtual_key, shift, control } => program.key(*virtual_key, *shift, *control).map_err(ended)?,
+            Step::Type(text) => program.type_text(text).map_err(ended)?,
+            Step::Move { x, y } => program.move_to(*x, *y).map_err(ended)?,
+            Step::Press { x, y } => program.press(*x, *y).map_err(ended)?,
+            Step::Release { x, y } => program.release(*x, *y).map_err(ended)?,
+            Step::Click { x, y } => {
+                program.press(*x, *y).map_err(ended)?;
+                program.release(*x, *y).map_err(ended)?;
+            }
+            Step::Right { x, y } => program.right_click(*x, *y).map_err(ended)?,
+            Step::Wheel { x, y, steps } => program.wheel(*x, *y, *steps).map_err(ended)?,
+            Step::Theme { light } => program.choose_colours(*light).map_err(ended)?,
+            Step::Scale { percent } => program.scale(*percent).map_err(ended)?,
+            Step::Still => {
+                program.fits().map_err(|error| Stop::Script(format!("line {line}: {error} Write `size` with such a size before this line.")))?;
+                self.checks += 1;
+                if program.still().map_err(ended)?.is_none() {
+                    self.fail(line, format!("the window still changes after {} s.", STILL / 1000));
+                }
+            }
+            Step::Picture(name) => {
+                program.fits().map_err(|error| Stop::Script(format!("line {line}: {error} Write `size` with such a size before this line.")))?;
+                let picture = program.picture().map_err(ended)?;
+                let image = png::Image { width: picture.width(), height: picture.height(), pixels: picture.pixels().clone() };
+                let path = format!("{}/{name}.png", self.out);
+                std::fs::write(&path, png::write(&image))
+                    .map_err(|error| Stop::Script(format!("line {line}: {path} can't be written: {error}.")))?;
+                println!("line {line}: saved {path}, {} x {}", image.width, image.height);
+                self.pictures.push((name.clone(), picture));
+            }
+            Step::Run { .. } | Step::Same { .. } | Step::Differs { .. } | Step::Close => {}
+        }
+        Ok(())
+    }
+}
+
+/// Takes away a folder of kept maps, if it is there.
+fn forget(data: &str) -> Result<(), String> {
+    match std::fs::remove_dir_all(data) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("could not remove {data}: {error}")),
+    }
+}
+
+/// Plays the script, and says how many checks were made and how many failed.
+fn play(path: &str, folder: Option<&str>) -> Result<(usize, usize), Stop> {
+    let path = path.replace('\\', "/");
+    let text = std::fs::read_to_string(&path)
+        .map_err(|error| Stop::Script(format!("{path} can't be read: {error}. Give the path of a script.")))?;
+    let steps = script::read(&text).map_err(|error| Stop::Script(format!("{path}, {error}")))?;
+    let mut windows = Windows::open().map_err(Stop::Program)?;
+    let (home, file) = match path.rfind('/') {
+        Some(end) => path.split_at(end + 1),
+        None => ("", path.as_str()),
+    };
+    let out = match folder {
+        Some(folder) => folder.replace('\\', "/"),
+        None => {
+            let own = windows.own_folder().map_err(Stop::Program)?.replace('\\', "/");
+            format!("{own}/hands/{}", file.split('.').next().unwrap_or(file))
+        }
+    };
+    let data = format!("{out}/.kept");
+    forget(&data).map_err(Stop::Script)?;
+    std::fs::create_dir_all(&data).map_err(|error| Stop::Script(format!("could not make {data}: {error}. Give another folder.")))?;
+    // The programs that start here take this environment with them.
+    windows.set_variable(KEPT, &data).map_err(Stop::Program)?;
+    windows.hide().map_err(Stop::Program)?;
+    let mut run = Run { out, home: String::from(home), pictures: Vec::new(), checks: 0, failed: 0 };
+    let done = run.play(&windows, &steps);
+    // The program is gone here: `play` closes it, or drops it, which ends it.
+    forget(&data).map_err(Stop::Program)?;
+    done.map(|()| (run.checks, run.failed))
+}
+
+fn main() -> ExitCode {
+    let words: Vec<String> = std::env::args().skip(1).collect();
+    if words.is_empty() || words.len() > 2 {
+        eprintln!("usage: hands SCRIPT [FOLDER]");
+        eprintln!("Plays the script to a program on a hidden desktop. Its pictures go to FOLDER.");
+        eprintln!("Ends with 0 if all is as asked, 1 if a check or the program failed, 2 if the script is wrong.");
+        return ExitCode::from(2);
+    }
+    match play(&words[0], words.get(1).map(|folder| folder.as_str())) {
+        Ok((checks, 0)) => {
+            println!("All as asked. Checks: {checks}.");
+            ExitCode::from(0)
+        }
+        Ok((checks, failed)) => {
+            println!("{failed} failed. Checks: {checks}.");
+            ExitCode::from(1)
+        }
+        Err(Stop::Script(error)) => {
+            eprintln!("The run stopped. {error}");
+            ExitCode::from(2)
+        }
+        Err(Stop::Program(error)) => {
+            eprintln!("The run stopped. {error}");
+            ExitCode::from(1)
+        }
+    }
+}

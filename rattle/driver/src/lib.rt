@@ -1,4 +1,5 @@
-//! Starts other programs, and moves the mouse, clicks and measures as a person with a clock would.
+//! Starts other programs, and moves the mouse, presses keys and measures as a person with a clock would. After `hide`,
+//! the programs it starts run on a desktop of their own, so nobody sees a window and nobody's mouse or keyboard is used.
 //!
 //! Nothing here has a proof, so it is in the dialect that checks each index and each sum while it runs.
 
@@ -9,8 +10,30 @@ use pictures::Picture;
 use std::time::{Duration, Instant};
 use windows::{Function, Library, last_error, text, wide};
 
+const WM_NULL: usize = 0;
 const WM_CLOSE: usize = 0x10;
+const WM_KEYDOWN: usize = 0x100;
+const WM_KEYUP: usize = 0x101;
+const WM_CHAR: usize = 0x102;
 const WM_MOUSEMOVE: usize = 0x200;
+const WM_LBUTTONDOWN: usize = 0x201;
+const WM_LBUTTONUP: usize = 0x202;
+const WM_RBUTTONDOWN: usize = 0x204;
+const WM_RBUTTONUP: usize = 0x205;
+const WM_MOUSEWHEEL: usize = 0x20a;
+const WM_DPICHANGED: usize = 0x2e0;
+/// The message of `engine::messages::WM_CHOOSE_COLOURS`.
+const WM_CHOOSE_COLOURS: usize = 0x8001;
+const VK_LBUTTON: u8 = 0x01;
+const VK_RBUTTON: u8 = 0x02;
+/// Shift and Control, and the left one of each, which Windows keeps beside them.
+const SHIFT: [u8; 2] = [0x10, 0xa0];
+const CONTROL: [u8; 2] = [0x11, 0xa2];
+/// How far one step of the wheel turns it.
+const WHEEL_STEP: i32 = 120;
+/// How long `still` waits for two pictures in a row to be the same, in milliseconds.
+pub const STILL: u64 = 5000;
+const BETWEEN_PICTURES: u64 = 100;
 /// STARTF_USESTDHANDLES.
 const USE_HANDLES: u64 = 0x100;
 /// In milliseconds. A frame takes less.
@@ -18,9 +41,11 @@ pub const BETWEEN_MOVES: u64 = 10;
 /// The limits in seconds: until there is a window, until the picture stays the same, until a closed program ends.
 const OPENING: u64 = 10;
 const READING: u64 = 90;
-const CLOSING: u64 = 10;
+pub const CLOSING: u64 = 5;
 /// SWP_NOZORDER | SWP_NOACTIVATE.
 const QUIETLY: usize = 0x14;
+/// SWP_NOSENDCHANGING: the window isn't asked, so Windows doesn't cut it down to the monitor.
+const AS_ASKED: usize = 0x400;
 /// PW_CLIENTONLY | PW_RENDERFULLCONTENT: the inside only, as it is on the screen.
 const INSIDE: usize = 3;
 /// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK. What a started program starts itself is not ours.
@@ -37,6 +62,8 @@ pub struct Windows {
     wait: Function,
     /// When this program ends for any reason, Windows closes its job and ends the programs in it.
     job: usize,
+    /// The name of the desktop that the programs are started on. Without it, they are started on the person's own.
+    desktop: Option<Vec<u16>>,
 }
 
 /// What Windows says about the last call that failed.
@@ -70,8 +97,42 @@ impl Windows {
             if !is_set {
                 return Err(format!("Windows gave no job object, which ends the programs in any case. {}", reason(kernel)));
             }
-            Ok(Windows { kernel, user, gdi, wait: kernel.get("WaitForSingleObject"), job })
+            Ok(Windows { kernel, user, gdi, wait: kernel.get("WaitForSingleObject"), job, desktop: None })
         }
+    }
+
+    /// Makes a desktop that nobody sees, and moves this program to it. What it starts from now on runs there. Windows takes
+    /// the desktop away when the last program on it has ended.
+    pub fn hide(&mut self) -> Result<(), String> {
+        let name = wide(&format!("rattle-hands-{}", self.own_id()));
+        // GENERIC_ALL.
+        let desktop = unsafe {
+            self.user.get("CreateDesktopW").call(&[name.as_ptr() as usize, 0, 0, 0, 0x10000000, 0])
+        };
+        if desktop == 0 {
+            return Err(format!("Windows made no hidden desktop. {}", reason(self.kernel)));
+        }
+        if unsafe { self.user.get("SetThreadDesktop").call(&[desktop]) } as u32 == 0 {
+            return Err(format!("Windows did not move this program to its hidden desktop. {}", reason(self.kernel)));
+        }
+        self.desktop = Some(name);
+        Ok(())
+    }
+
+    /// The number of this program's process.
+    pub fn own_id(&self) -> u32 {
+        unsafe { self.kernel.get("GetCurrentProcessId").call(&[]) as u32 }
+    }
+
+    /// Whether the process of this number still runs.
+    pub fn runs(&self, id: u32) -> bool {
+        // PROCESS_QUERY_LIMITED_INFORMATION.
+        let process = unsafe { self.kernel.get("OpenProcess").call(&[0x1000, 0, id as usize]) };
+        if process == 0 {
+            return false;
+        }
+        unsafe { self.kernel.get("CloseHandle").call(&[process]) };
+        true
     }
 
     /// The whole path of a file or a folder.
@@ -167,6 +228,8 @@ pub struct Program<'a> {
     process: usize,
     id: u32,
     window: usize,
+    /// Whether the left button of the mouse is held, by `press`.
+    held: bool,
 }
 
 impl Drop for Program<'_> {
@@ -191,6 +254,10 @@ impl<'a> Program<'a> {
         // STARTUPINFOW, whose first field is its size, and PROCESS_INFORMATION: two handles, then two numbers of 32 bits.
         let mut startup = [0u64; 13];
         startup[0] = 104;
+        if let Some(desktop) = &windows.desktop {
+            // lpDesktop.
+            startup[2] = desktop.as_ptr() as u64;
+        }
         if output != 0 {
             startup[7] = USE_HANDLES << 32;
             startup[11] = output as u64;
@@ -206,7 +273,8 @@ impl<'a> Program<'a> {
         if !is_started {
             return Err(format!("The {name} program {path} didn't start. {} Give the path of a program.", reason(kernel)));
         }
-        let program = Program { windows, name, process: started[0] as usize, id: started[2] as u32, window: 0 };
+        let id = started[2] as u32;
+        let program = Program { windows, name, process: started[0] as usize, id, window: 0, held: false };
         let thread = started[1] as usize;
         // It waits until it is in the job, so there is no moment in which it could outlive this program.
         let is_ours = unsafe { kernel.get("AssignProcessToJobObject").call(&[windows.job, program.process]) } as u32 != 0;
@@ -308,7 +376,12 @@ impl<'a> Program<'a> {
 
     /// Starts the program on the folder and waits for its window.
     pub fn start(windows: &'a Windows, name: &'a str, path: &str, folder: &str) -> Result<Program<'a>, String> {
-        let mut program = Program::create(windows, name, path, &[folder], 0)?;
+        Program::open(windows, name, path, &[folder])
+    }
+
+    /// Starts the program with these arguments and waits for its window.
+    pub fn open(windows: &'a Windows, name: &'a str, path: &str, arguments: &[&str]) -> Result<Program<'a>, String> {
+        let mut program = Program::create(windows, name, path, arguments, 0)?;
         let start = Instant::now();
         while program.window == 0 {
             if program.has_ended(50) {
@@ -321,7 +394,48 @@ impl<'a> Program<'a> {
             }
             program.window = program.find_window();
         }
+        if windows.desktop.is_some() {
+            program.to_corner()?;
+        }
         Ok(program)
+    }
+
+    /// Puts the inside of the window at the corner of the screen, with its title bar above it. A hidden desktop draws only
+    /// what is on its screen.
+    fn to_corner(&self) -> Result<(), String> {
+        let user = self.windows.user;
+        let mut outer = [0i32; 4];
+        let mut inner = [0i32; 2];
+        unsafe {
+            user.get("GetWindowRect").call(&[self.window, outer.as_mut_ptr() as usize]);
+            user.get("ClientToScreen").call(&[self.window, inner.as_mut_ptr() as usize]);
+            // SWP_NOSIZE.
+            user.get("SetWindowPos").call(&[
+                self.window, 0, (outer[0] - inner[0]) as isize as usize, (outer[1] - inner[1]) as isize as usize, 0, 0,
+                QUIETLY | AS_ASKED | 1,
+            ]);
+        }
+        self.post(WM_NULL, 0, 0)?;
+        self.caught_up()
+    }
+
+    /// The size of the screen that the window is on.
+    fn screen(&self) -> (usize, usize) {
+        // SM_CXSCREEN and SM_CYSCREEN.
+        let metric = self.windows.user.get("GetSystemMetrics");
+        unsafe { (metric.call(&[0]) as u32 as usize, metric.call(&[1]) as u32 as usize) }
+    }
+
+    /// An error if a part of the inside is off the screen of a hidden desktop, where nothing is drawn.
+    pub fn fits(&self) -> Result<(), String> {
+        let (inside, screen) = (self.inside(), self.screen());
+        if self.windows.desktop.is_some() && (inside.0 > screen.0 || inside.1 > screen.1) {
+            return Err(format!(
+                "The inside of the window is {} x {}, and the hidden desktop draws only {} x {}.",
+                inside.0, inside.1, screen.0, screen.1
+            ));
+        }
+        Ok(())
     }
 
     /// Its first visible window, or 0.
@@ -376,7 +490,7 @@ impl<'a> Program<'a> {
 
     pub fn resize(&self, width: usize, height: usize) -> Result<(), String> {
         self.check()?;
-        unsafe { self.windows.user.get("SetWindowPos").call(&[self.window, 0, 80, 80, width, height, QUIETLY]) };
+        unsafe { self.windows.user.get("SetWindowPos").call(&[self.window, 0, 0, 0, width, height, QUIETLY]) };
         std::thread::sleep(Duration::from_millis(500));
         Ok(())
     }
@@ -387,6 +501,206 @@ impl<'a> Program<'a> {
         unsafe { self.windows.user.get("PostMessageW").call(&[self.window, message, 0, y << 16 | x]) };
         std::thread::sleep(Duration::from_millis(400));
         Ok(())
+    }
+
+    fn post(&self, message: usize, wparam: usize, lparam: usize) -> Result<(), String> {
+        let is_posted = unsafe {
+            self.windows.user.get("PostMessageW").call(&[self.window, message, wparam, lparam])
+        } as u32 != 0;
+        if is_posted { Ok(()) } else { Err(format!("The window of the {} program takes no message.", self.name)) }
+    }
+
+    /// Waits until the program has handled what was posted to it. It answers a message that is sent only when it is
+    /// between two posted ones, so after three answers with a pause before each, it is past ours.
+    fn caught_up(&self) -> Result<(), String> {
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(BETWEEN_MOVES));
+            self.check()?;
+        }
+        Ok(())
+    }
+
+    /// Does `act` while these keys, and the button of the mouse if `press` holds it, look held to the program. A program's
+    /// state of the keys can be set only while the two programs share their input.
+    fn holding(&self, keys: &[u8], act: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let user = self.windows.user;
+        let own = unsafe { self.windows.kernel.get("GetCurrentThreadId").call(&[]) };
+        let theirs = unsafe { user.get("GetWindowThreadProcessId").call(&[self.window, 0]) as u32 as usize };
+        // It also gives this thread its queue of messages, without which it can't share one.
+        let mut state = [0u8; 256];
+        unsafe { user.get("GetKeyboardState").call(&[state.as_mut_ptr() as usize]) };
+        if unsafe { user.get("AttachThreadInput").call(&[own, theirs, 1]) } as u32 == 0 {
+            return Err(format!("Windows lets nobody set the keys of the {} program. {}", self.name, reason(self.windows.kernel)));
+        }
+        let mut state = [0u8; 256];
+        for &key in keys {
+            state[key as usize] = 0x80;
+        }
+        if self.held {
+            state[VK_LBUTTON as usize] = 0x80;
+        }
+        let set = user.get("SetKeyboardState");
+        unsafe { set.call(&[state.as_mut_ptr() as usize]) };
+        let done = act();
+        let mut state = [0u8; 256];
+        unsafe {
+            set.call(&[state.as_mut_ptr() as usize]);
+            user.get("AttachThreadInput").call(&[own, theirs, 0]);
+        }
+        done
+    }
+
+    /// Presses a key and lets it go, with Shift or Control held if asked. The program makes the typed character of it itself,
+    /// as with a key of a keyboard.
+    pub fn key(&self, virtual_key: u8, shift: bool, control: bool) -> Result<(), String> {
+        self.check()?;
+        let mut held = vec![virtual_key];
+        if shift {
+            held.extend_from_slice(&SHIFT);
+        }
+        if control {
+            held.extend_from_slice(&CONTROL);
+        }
+        let scan = unsafe { self.windows.user.get("MapVirtualKeyW").call(&[virtual_key as usize, 0]) as u32 as usize };
+        let down = 1 | (scan & 255) << 16;
+        self.holding(&held, || {
+            self.post(WM_KEYDOWN, virtual_key as usize, down)?;
+            self.post(WM_KEYUP, virtual_key as usize, down | 0xc0000000)?;
+            self.caught_up()
+        })
+    }
+
+    /// Types a text as an input method does: each unit of UTF-16 as a typed character.
+    pub fn type_text(&self, typed: &str) -> Result<(), String> {
+        self.check()?;
+        let units: Vec<u16> = typed.encode_utf16().collect();
+        for part in units.chunks(100) {
+            for &unit in part {
+                self.post(WM_CHAR, unit as usize, 1)?;
+            }
+            self.caught_up()?;
+        }
+        Ok(())
+    }
+
+    /// A message of the mouse at a point of the inside of the window, which can be outside of it.
+    fn mouse(&self, message: usize, button: &[u8], x: i32, y: i32) -> Result<(), String> {
+        self.check()?;
+        let at = (y as u16 as usize) << 16 | x as u16 as usize;
+        let flags = (self.held as usize) | if button.contains(&VK_RBUTTON) { 2 } else { 0 };
+        self.holding(button, || {
+            self.post(message, flags, at)?;
+            self.caught_up()
+        })
+    }
+
+    pub fn move_to(&self, x: i32, y: i32) -> Result<(), String> {
+        self.mouse(WM_MOUSEMOVE, &[], x, y)
+    }
+
+    /// Puts the left button down, where it stays until `release`.
+    pub fn press(&mut self, x: i32, y: i32) -> Result<(), String> {
+        self.held = true;
+        self.mouse(WM_LBUTTONDOWN, &[], x, y)
+    }
+
+    pub fn release(&mut self, x: i32, y: i32) -> Result<(), String> {
+        self.held = false;
+        self.mouse(WM_LBUTTONUP, &[], x, y)
+    }
+
+    /// A click of the right button.
+    pub fn right_click(&self, x: i32, y: i32) -> Result<(), String> {
+        self.mouse(WM_RBUTTONDOWN, &[VK_RBUTTON], x, y)?;
+        self.mouse(WM_RBUTTONUP, &[], x, y)
+    }
+
+    /// Turns the wheel at a point of the inside. Above 0 it is turned toward the person.
+    pub fn wheel(&self, x: i32, y: i32, steps: i32) -> Result<(), String> {
+        self.check()?;
+        let mut point = [x, y];
+        unsafe { self.windows.user.get("ClientToScreen").call(&[self.window, point.as_mut_ptr() as usize]) };
+        // Windows counts away from the person.
+        let turned = (-steps * WHEEL_STEP) as i16 as u16 as usize;
+        self.post(WM_MOUSEWHEEL, turned << 16, (point[1] as u16 as usize) << 16 | point[0] as u16 as usize)?;
+        self.caught_up()
+    }
+
+    /// Chooses the light or the dark colours for this window alone.
+    pub fn choose_colours(&self, light: bool) -> Result<(), String> {
+        self.check()?;
+        self.post(WM_CHOOSE_COLOURS, light as usize, 0)?;
+        self.caught_up()
+    }
+
+    /// Tells the window that its monitor now has this scale, as Windows does when the window moves to another one.
+    pub fn scale(&self, percent: u32) -> Result<(), String> {
+        self.check()?;
+        let user = self.windows.user;
+        let dpi = (96 * percent / 100) as usize;
+        let mut rect = [0i32; 4];
+        unsafe { user.get("GetWindowRect").call(&[self.window, rect.as_mut_ptr() as usize]) };
+        let mut answer = [0usize; 1];
+        // SMTO_ABORTIFHUNG.
+        let answers = unsafe {
+            user.get("SendMessageTimeoutW").call(&[
+                self.window, WM_DPICHANGED, dpi << 16 | dpi, rect.as_mut_ptr() as usize, 2, 10000, answer.as_mut_ptr() as usize,
+            ])
+        };
+        if answers == 0 {
+            return Err(format!("The window of the {} program doesn't answer.", self.name));
+        }
+        // A sent message is handled when the next posted one wakes the program.
+        self.post(WM_NULL, 0, 0)?;
+        self.caught_up()?;
+        self.to_corner()
+    }
+
+    /// The size of the inside of the window.
+    pub fn inside(&self) -> (usize, usize) {
+        let mut rect = [0i32; 4];
+        unsafe { self.windows.user.get("GetClientRect").call(&[self.window, rect.as_mut_ptr() as usize]) };
+        (rect[2].max(0) as usize, rect[3].max(0) as usize)
+    }
+
+    /// Makes the inside of the window so large.
+    pub fn size_inside(&self, width: usize, height: usize) -> Result<(), String> {
+        self.check()?;
+        let mut outer = [0i32; 4];
+        unsafe { self.windows.user.get("GetWindowRect").call(&[self.window, outer.as_mut_ptr() as usize]) };
+        let inner = self.inside();
+        let frame_width = ((outer[2] - outer[0]).max(0) as usize).saturating_sub(inner.0);
+        let frame_height = ((outer[3] - outer[1]).max(0) as usize).saturating_sub(inner.1);
+        unsafe {
+            self.windows.user.get("SetWindowPos").call(&[
+                self.window, 0, 0, 0, width + frame_width, height + frame_height, QUIETLY | AS_ASKED,
+            ])
+        };
+        self.post(WM_NULL, 0, 0)?;
+        self.caught_up()?;
+        let made = self.inside();
+        if made != (width, height) {
+            return Err(format!("Windows made the inside {} x {} and not {width} x {height}.", made.0, made.1));
+        }
+        self.to_corner()?;
+        self.fits()
+    }
+
+    /// The picture once two in a row are the same, or `None` if the window still changes after `STILL` milliseconds.
+    pub fn still(&self) -> Result<Option<Picture>, String> {
+        let start = Instant::now();
+        let mut last = self.picture()?;
+        while start.elapsed() < Duration::from_millis(STILL) {
+            std::thread::sleep(Duration::from_millis(BETWEEN_PICTURES));
+            let now = self.picture()?;
+            let (difference, steps) = last.compare(&now);
+            steps.forget();
+            if matches!(difference, pictures::Difference::Same) {
+                return Ok(Some(now));
+            }
+            last = now;
+        }
+        Ok(None)
     }
 
     /// The inside of the window, as it is now.
@@ -448,7 +762,7 @@ impl<'a> Program<'a> {
     /// Closes the window as a person does, and gives the program's status.
     pub fn close(self) -> Result<u32, String> {
         self.check()?;
-        unsafe { self.windows.user.get("PostMessageW").call(&[self.window, WM_CLOSE, 0, 0]) };
+        self.post(WM_CLOSE, 0, 0)?;
         if !self.has_ended(CLOSING * 1000) {
             return Err(format!("The {} program didn't end in {CLOSING} s after its window was closed, so it was ended.", self.name));
         }
