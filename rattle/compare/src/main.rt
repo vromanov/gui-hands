@@ -3,6 +3,8 @@
 //! compare REFERENCE.exe NEW.exe FOLDER
 //!
 //! It saves the pictures beside itself, such as 1-whole-reference.bmp and 1-whole-new.bmp.
+//! Each program gets an empty folder of its own for its kept maps, so that the maps of the person are never read or
+//! written, and neither program sees what the other kept.
 //! It ends with 0 if all pictures are the same, with 1 if some differ, and with 2 if it could not compare them.
 //!
 //! What decides is in the crate `pictures`, with proofs. This part only talks to Windows and has none, so it is in the
@@ -21,8 +23,15 @@ const WM_RBUTTONDOWN: usize = 0x204;
 
 const NAMES: [&str; 6] = ["1-whole", "2-hover", "3-opened", "4-deeper", "5-back", "6-smaller"];
 
-/// Starts a program, does all steps, closes it, and gives a picture for each of `NAMES`.
-fn session(windows: &Windows, name: &str, path: &str, folder: &str) -> Result<Vec<Picture>, String> {
+/// The variable that says where a program keeps what belongs to the person who uses it.
+const KEPT: &str = "LOCALAPPDATA";
+
+/// Starts a program that keeps its maps under `data`, does all steps, closes it, and gives a picture for each of `NAMES`.
+fn session(windows: &Windows, name: &str, path: &str, folder: &str, data: &str) -> Result<Vec<Picture>, String> {
+    forget(data)?;
+    std::fs::create_dir_all(data).map_err(|error| format!("could not make {data}: {error}"))?;
+    // The program that starts here takes this environment with it.
+    windows.set_variable(KEPT, data)?;
     let program = Program::start(windows, name, path, folder)?;
     let mut pictures = Vec::new();
     program.resize(1280, 800)?;
@@ -39,7 +48,17 @@ fn session(windows: &Windows, name: &str, path: &str, folder: &str) -> Result<Ve
     pictures.push(program.picture()?);
     let status = program.close()?;
     println!("{name}: closed with status {status}");
+    forget(data)?;
     Ok(pictures)
+}
+
+/// Takes away a folder of kept maps, if it is there.
+fn forget(data: &str) -> Result<(), String> {
+    match std::fs::remove_dir_all(data) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("could not remove {data}: {error}")),
+    }
 }
 
 /// Compares the two programs, and says how many pictures differ.
@@ -47,8 +66,10 @@ fn compare(reference: &str, new: &str, folder: &str) -> Result<usize, String> {
     let windows = Windows::open()?;
     let folder = windows.folder(folder)?;
     let out = windows.own_folder()?;
-    let old = session(&windows, "reference", reference, &folder)?;
-    let new = session(&windows, "new", new, &folder)?;
+    // A path for `std` has `/` alone.
+    let data = out.replace('\\', "/");
+    let old = session(&windows, "reference", reference, &folder, &format!("{data}/compare-data-reference"))?;
+    let new = session(&windows, "new", new, &folder, &format!("{data}/compare-data-new"))?;
     let mut table = Table::new();
     let mut different = 0;
     for i in 0..NAMES.len() {

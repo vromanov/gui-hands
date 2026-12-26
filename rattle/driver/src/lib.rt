@@ -115,6 +115,16 @@ impl Windows {
         }
     }
 
+    /// Sets a variable of this program's environment. A program that it starts later takes it with it.
+    pub fn set_variable(&self, name: &str, value: &str) -> Result<(), String> {
+        let name: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+        let units: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+        let is_set = unsafe {
+            self.kernel.get("SetEnvironmentVariableW").call(&[name.as_ptr() as usize, units.as_ptr() as usize])
+        } as u32 != 0;
+        if is_set { Ok(()) } else { Err(format!("Windows did not set the folder for kept maps to {value}.")) }
+    }
+
     pub fn save(&self, path: &str, bytes: &[u8]) -> Result<(), String> {
         match std::fs::write(path, bytes) {
             Ok(()) => Ok(()),
