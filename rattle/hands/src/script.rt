@@ -14,6 +14,8 @@ pub enum Step {
     Release { x: i32, y: i32 },
     Click { x: i32, y: i32 },
     Right { x: i32, y: i32 },
+    /// The mouse goes out of the window.
+    Leave,
     /// Steps of the wheel as the engine counts them: above 0 it is turned toward the person.
     Wheel { x: i32, y: i32, steps: i32 },
     Theme { light: bool },
@@ -169,10 +171,11 @@ fn step(line: &str) -> Result<Option<Step>, String> {
         },
         "same" => two_names(&rest, "same NAME OTHER").map(|(name, other)| Step::Same { name, other })?,
         "differs" => two_names(&rest, "differs NAME OTHER").map(|(name, other)| Step::Differs { name, other })?,
+        "leave" => none(Step::Leave)?,
         "close" => none(Step::Close)?,
         _ => {
             return Err(format!(
-                "there is no step \"{word}\". The steps are run, size, key, type, move, press, release, click, right, wheel, \
+                "there is no step \"{word}\". The steps are run, size, key, type, move, press, release, click, right, leave, wheel, \
                  theme, scale, still, picture, same, differs and close"
             ));
         }

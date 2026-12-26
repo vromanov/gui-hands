@@ -24,6 +24,7 @@ const WM_MOUSEWHEEL: usize = 0x20a;
 const WM_DPICHANGED: usize = 0x2e0;
 /// The message of `engine::messages::WM_CHOOSE_COLOURS`.
 const WM_CHOOSE_COLOURS: usize = 0x8001;
+const WM_MOUSELEAVE: usize = 0x2a3;
 const VK_LBUTTON: u8 = 0x01;
 const VK_RBUTTON: u8 = 0x02;
 /// Shift and Control, and the left one of each, which Windows keeps beside them.
@@ -623,6 +624,13 @@ impl<'a> Program<'a> {
         // Windows counts away from the person.
         let turned = (-steps * WHEEL_STEP) as i16 as u16 as usize;
         self.post(WM_MOUSEWHEEL, turned << 16, (point[1] as u16 as usize) << 16 | point[0] as u16 as usize)?;
+        self.caught_up()
+    }
+
+    /// Tells the window that the mouse left it, as Windows does once it is elsewhere.
+    pub fn leave(&self) -> Result<(), String> {
+        self.check()?;
+        self.post(WM_MOUSELEAVE, 0, 0)?;
         self.caught_up()
     }
 

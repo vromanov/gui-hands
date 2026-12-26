@@ -143,6 +143,7 @@ impl Run {
                 program.release(*x, *y).map_err(ended)?;
             }
             Step::Right { x, y } => program.right_click(*x, *y).map_err(ended)?,
+            Step::Leave => program.leave().map_err(ended)?,
             Step::Wheel { x, y, steps } => program.wheel(*x, *y, *steps).map_err(ended)?,
             Step::Theme { light } => program.choose_colours(*light).map_err(ended)?,
             Step::Scale { percent } => program.scale(*percent).map_err(ended)?,
