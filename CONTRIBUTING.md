@@ -13,7 +13,6 @@ You need `coil`, from [rattle-coil](https://github.com/vromanov/rattle-coil), an
 the [README](README.md#get-started) shows. `crates/crates.paths` names where the other crates are.
 
 ```
-mkdir out                        # once: coil writes only into a folder that exists
 coil exe crates/hands out/hands.exe
 coil exe crates/compare out/compare.exe
 coil exe crates/bench out/bench.exe
