@@ -14,7 +14,7 @@
 #![dialect(Rust)]
 #![targets("x86_64-windows")]
 
-use driver::{Program, Windows};
+use driver::{Data, Program, Windows};
 use pictures::{Difference, Picture, Table};
 use std::process::ExitCode;
 
@@ -24,16 +24,10 @@ const WM_RBUTTONDOWN: usize = 0x204;
 
 const NAMES: [&str; 6] = ["1-whole", "2-hover", "3-opened", "4-deeper", "5-back", "6-smaller"];
 
-/// The variable that says where a program keeps what belongs to the person who uses it.
-const KEPT: &str = "LOCALAPPDATA";
-
 /// Starts a program that keeps its maps under `data`, does all steps, closes it, and gives a picture for each of `NAMES`.
 fn session(windows: &Windows, name: &str, path: &str, folder: &str, data: &str) -> Result<Vec<Picture>, String> {
-    forget(data)?;
-    std::fs::create_dir_all(data).map_err(|error| format!("could not make {data}: {error}"))?;
-    // The program that starts here takes this environment with it.
-    windows.set_variable(KEPT, data)?;
-    let program = Program::start(windows, name, path, folder)?;
+    let data = Data::new(String::from(data))?;
+    let program = Program::start(windows, &data, name, path, folder)?;
     let mut pictures = Vec::new();
     program.resize(1280, 800)?;
     pictures.push(program.settled()?);
@@ -49,17 +43,7 @@ fn session(windows: &Windows, name: &str, path: &str, folder: &str, data: &str) 
     pictures.push(program.picture()?);
     let status = program.close()?;
     println!("{name}: closed with status {status}");
-    forget(data)?;
     Ok(pictures)
-}
-
-/// Takes away a folder of kept maps, if it is there.
-fn forget(data: &str) -> Result<(), String> {
-    match std::fs::remove_dir_all(data) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("could not remove {data}: {error}")),
-    }
 }
 
 /// Compares the two programs, and says how many pictures differ.

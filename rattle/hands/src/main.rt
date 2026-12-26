@@ -17,14 +17,12 @@
 mod png;
 mod script;
 
-use driver::{Program, Windows, STILL};
+use driver::{Data, Program, Windows, STILL};
 use pictures::{Difference, Picture};
 use script::Step;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-/// The variable that says where a program keeps what belongs to the person who uses it.
-const KEPT: &str = "LOCALAPPDATA";
 const NAME: &str = "tested";
 /// How often `until` looks, in milliseconds.
 const LOOK_AGAIN: u64 = 100;
@@ -129,7 +127,7 @@ impl Run {
         }
     }
 
-    fn play<'a>(&mut self, windows: &'a Windows, steps: &[(usize, Step)]) -> Result<(), Stop> {
+    fn play<'a>(&mut self, windows: &'a Windows, data: &'a Data, steps: &[(usize, Step)]) -> Result<(), Stop> {
         let mut program: Option<Program<'a>> = None;
         let mut last = 0;
         for (line, step) in steps {
@@ -138,7 +136,7 @@ impl Run {
             match step {
                 Step::Run { program: path, arguments } => {
                     let arguments: Vec<&str> = arguments.iter().map(|one| one.as_str()).collect();
-                    let started = Program::open(windows, NAME, path, &arguments);
+                    let started = Program::open(windows, data, NAME, path, &arguments);
                     program = Some(started.map_err(|error| Stop::Script(format!("line {line}: {error}")))?);
                 }
                 Step::Same { name, other } => self.check(line, name, other, true)?,
@@ -228,15 +226,6 @@ impl Run {
     }
 }
 
-/// Takes away a folder of kept maps, if it is there.
-fn forget(data: &str) -> Result<(), String> {
-    match std::fs::remove_dir_all(data) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("could not remove {data}: {error}")),
-    }
-}
-
 /// Plays the script, and says how many checks were made and how many failed.
 fn play(path: &str, folder: Option<&str>) -> Result<(usize, usize), Stop> {
     let path = path.replace('\\', "/");
@@ -255,16 +244,11 @@ fn play(path: &str, folder: Option<&str>) -> Result<(usize, usize), Stop> {
             format!("{own}/hands/{}", file.split('.').next().unwrap_or(file))
         }
     };
-    let data = format!("{out}/.kept");
-    forget(&data).map_err(Stop::Script)?;
-    std::fs::create_dir_all(&data).map_err(|error| Stop::Script(format!("could not make {data}: {error}. Give another folder.")))?;
-    // The programs that start here take this environment with them.
-    windows.set_variable(KEPT, &data).map_err(Stop::Program)?;
+    // One folder for the whole script, so that a later `run` finds what an earlier one kept.
+    let data = Data::new(format!("{out}/.kept")).map_err(Stop::Script)?;
     windows.hide().map_err(Stop::Program)?;
     let mut run = Run { out, home: String::from(home), pictures: Vec::new(), checks: 0, failed: 0 };
-    let done = run.play(&windows, &steps);
-    // The program is gone here: `play` closes it, or drops it, which ends it.
-    forget(&data).map_err(Stop::Program)?;
+    let done = run.play(&windows, &data, &steps);
     done.map(|()| (run.checks, run.failed))
 }
 
