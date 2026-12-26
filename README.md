@@ -44,11 +44,11 @@ It uses `rattle-base`. `diskmap` uses it, and the windows of `rattle-gui` are te
 ## Commands
 
 ```
-coil all rattle                          # the verdict and the planted bugs of every library
-coil exe rattle/hands hands.exe          # the same with compare and bench
+coil all crates                          # the verdict and the planted bugs of every library
+coil exe crates/hands hands.exe          # the same with compare and bench
 ```
 
-`coil` reads `rattle/crates.paths` from its next version. Until then both commands stop at the first crate of another
+`coil` reads `crates/crates.paths` from its next version. Until then both commands stop at the first crate of another
 repository, with `declares no library`.
 
 How to build, prove and stay fast: see the repository `coil`.

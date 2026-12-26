@@ -1,11 +1,11 @@
 # How to test a window
 
-`out/hands.exe SCRIPT [FOLDER]` (`coil exe rattle/hands out/hands.exe`) starts a program on a desktop that nobody sees, plays a text file to it
-and says what came out. Nobody's mouse or keyboard is used, and no window shows. `rattle/compare` opens its windows the same way.
-The scripts of the gallery are in `rattle/gallery/scripts` of `rattle-gui`. Each part gets one, and they run from that repo's folder
+`out/hands.exe SCRIPT [FOLDER]` (`coil exe crates/hands out/hands.exe`) starts a program on a desktop that nobody sees, plays a text file to it
+and says what came out. Nobody's mouse or keyboard is used, and no window shows. `crates/compare` opens its windows the same way.
+The scripts of the gallery are in `crates/gallery/scripts` of `rattle-gui`. Each part gets one, and they run from that repo's folder
 in both themes:
 
-    out/hands.exe rattle/gallery/scripts/switch.txt
+    out/hands.exe crates/gallery/scripts/switch.txt
 
 | Line | What it does |
 |---|---|
@@ -44,7 +44,7 @@ What a hidden desktop can't show:
 | a part of the window beyond the screen | it is black. So `hands` puts the inside at the screen's corner and refuses a larger one | tried: 2528 x 1522 on a 2560 x 1440 screen |
 | the theme of the title bar | it stays as Windows is set, also after `theme light`. The pictures don't have the title bar | tried with a whole-window picture |
 | a real change of the monitor's scale | the program hears the message and draws larger. Windows does not enlarge the title bar | tried: `scale 200` |
-| a missing `SetCapture` | a message goes to the window wherever the point is, so a drag beyond the window always arrives | from how `rattle/driver` posts it |
+| a missing `SetCapture` | a message goes to the window wherever the point is, so a drag beyond the window always arrives | from how `crates/driver` posts it |
 | the asking for `WM_MOUSELEAVE` | `leave` posts the message itself. `shell` asks Windows for it only while the real mouse is over the window | from `lent::Screen::watch_mouse_leaving`. Not tried with a real mouse |
 | an input method (IME) | `type` posts finished characters. Composing and its window don't happen | from how it posts them. No input method was tried |
 | a UAC prompt | it belongs to another desktop | not tried: tests ask for no rights |
