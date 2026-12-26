@@ -8,11 +8,9 @@ from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.core.specs.Lemmas.Traits.Clone use equal_copies
 from Rattle.core.specs.Lemmas.Unsafe.Elements use at_bound
-from Rattle.pictures.crate.needs use impl-Picture-bmp-returns-clause-size-goal, impl-Picture-colours-loop-i-init-goal,
-  impl-Picture-colours-loop-i-preserved-goal, impl-Picture-compare-loop-i-preserved-goal,
-  impl-Picture-compare-returns-clause-same-goal, impl-Table-clear-returns-goal, impl-Table-mark-returns-clause-is_new-goal,
-  impl-Table-mark-returns-clause-kept-goal, impl-Table-mark-returns-clause-marked-goal, impl-Table-mark-returns-clause-only-goal,
-  impl-Table-mark-returns-then-word-ne0-clause-is_old-goal, impl-Table-mark-returns-then-word-ne0-clause-marked-goal,
+from Rattle.pictures.crate.needs use impl-Picture-colours-loop-i-init-goal, impl-Picture-colours-loop-i-preserved-goal,
+  impl-Picture-compare-loop-i-preserved-goal, impl-Picture-compare-returns-clause-same-goal,
+  impl-Table-clear-returns-goal, impl-Table-mark-returns-clause-kept-goal, impl-Table-mark-returns-clause-only-goal,
   impl-Table-new-returns-goal
 from Rattle.pictures.crate.proofs.Marks use is_set, keeps_marks, marks_it, marks_only, nothing_marked, one_bit, unset
 from Rattle.pictures.crate.proofs.Steps use alike, box_grows, box_stays, length-file, nothing_yet, same_or_not, table_grows,
@@ -25,8 +23,8 @@ from std.List use append-nil, append_assoc, ◌++◌
 from std.Logic use inl, inr, ◌⊎◌
 from std.Option use none, some
 from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+pub ruleset default_tactic = (auto, append-nil, append_assoc, one_bit, unset, is_set, marks_it, length-file)
 
-pub ruleset default_tactic = (auto, append-nil, append_assoc)
 
 pub impl-Picture-compare-loop-i-preserved {𝓁} : impl-Picture-compare-loop-i-preserved-goal {𝓁}
 impl-Picture-compare-loop-i-preserved known =
@@ -99,12 +97,6 @@ impl-Picture-colours-loop-i-preserved known =
     subst (λ n. TableSoFar pixels n known.if-mark.count new) (sym known.i.is) next.1,
     omega (known.one.ensures.value, known.i.is, known.loop-i.invariant.3) )
 
-pub impl-Picture-bmp-returns-clause-size {𝓁} : impl-Picture-bmp-returns-clause-size-goal {𝓁}
-impl-Picture-bmp-returns-clause-size known =
-  let it = known.args.self.now in
-  let whole : known.loop-pixel.file ≡ header it.width it.height ++ body it.pixels = grind default_tactic in
-  omega (ap length whole, length-file it.width it.height it.pixels, known.ranges.self-invariant.fits.2)
-
 pub impl-Table-new-returns {𝓁} : impl-Table-new-returns-goal {𝓁}
 impl-Table-new-returns known c marked =
   nothing_marked 262144 c (subst (λ it. Marked it c) known.vec!from_zero.ensures.elements marked)
@@ -113,43 +105,6 @@ pub impl-Table-clear-returns {𝓁} : impl-Table-clear-returns-goal {𝓁}
 impl-Table-clear-returns known c marked =
   let zeros : known.args.self.new.words ≡ replicate (length known.deref_mut.result.old) 0 = grind default_tactic in
   nothing_marked (length known.deref_mut.result.old) c (subst (λ it. Marked it c) zeros marked)
-
-
-pub impl-Table-mark-returns-then-word-ne0-clause-is_old {𝓁} : impl-Table-mark-returns-then-word-ne0-clause-is_old-goal {𝓁}
-impl-Table-mark-returns-then-word-ne0-clause-is_old known _ =
-  let c = known.args.colour in
-  let word = known.element-value.value in
-  let bit : known.bit.result ≡ 2 ^ (c % 64) = known.bit.is ∙ one_bit (c % 64) omega in
-  let at_c : get_elem? known.args.self.old.words (c / 64) ≡ some word = grind default_tactic in
-  (word, at_c, is_set word (c % 64) (λ none. known.if-word-ne0.is (ap (λ it. bit_and word it) bit ∙ none)))
-
-pub impl-Table-mark-returns-then-word-ne0-clause-marked {𝓁} : impl-Table-mark-returns-then-word-ne0-clause-marked-goal {𝓁}
-impl-Table-mark-returns-then-word-ne0-clause-marked known =
-  let c = known.args.colour in
-  let word = known.element-value.value in
-  let bit : known.bit.result ≡ 2 ^ (c % 64) = known.bit.is ∙ one_bit (c % 64) omega in
-  let at_c : get_elem? known.args.self.new.words (c / 64) ≡ some word = grind default_tactic in
-  (word, at_c, is_set word (c % 64) (λ none. known.if-word-ne0.is (ap (λ it. bit_and word it) bit ∙ none)))
-
-pub impl-Table-mark-returns-clause-is_new {𝓁} : impl-Table-mark-returns-clause-is_new-goal {𝓁}
-impl-Table-mark-returns-clause-is_new known _ (other, at_other, is_on) =
-  let c = known.args.colour in
-  let word = known.element-value.value in
-  let bit : known.bit.result ≡ 2 ^ (c % 64) = known.bit.is ∙ one_bit (c % 64) omega in
-  let at_c : get_elem? known.args.self.old.words (c / 64) ≡ some word = grind default_tactic in
-  let one : other ≡ word = grind only (at_other, at_c) in
-  let is_off : test_bit word (c % 64) ≡ false = unset word (c % 64) (ap (λ it. bit_and word it) (sym bit) ∙ known.if-word-ne0.is) in
-  grind only (is_on, is_off, one)
-
-pub impl-Table-mark-returns-clause-marked {𝓁} : impl-Table-mark-returns-clause-marked-goal {𝓁}
-impl-Table-mark-returns-clause-marked known =
-  let words = known.args.self.old.words in
-  let c = known.args.colour in
-  let word = known.element-value.value in
-  let bit : known.bit.result ≡ 2 ^ (c % 64) = known.bit.is ∙ one_bit (c % 64) omega in
-  let at_c : get_elem? words (c / 64) ≡ some word = grind default_tactic in
-  let new : known.args.self.new.words ≡ set words (c / 64) (bit_or word (2 ^ (c % 64))) = grind (default_tactic, bit) in
-  subst (λ it. Marked it c) (sym new) (marks_it words c word at_c)
 
 pub impl-Table-mark-returns-clause-kept {𝓁} : impl-Table-mark-returns-clause-kept-goal {𝓁}
 impl-Table-mark-returns-clause-kept known d was =
