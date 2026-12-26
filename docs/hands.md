@@ -1,6 +1,6 @@
 # How to test a window
 
-`out/hands.exe SCRIPT [FOLDER]` (`coil exe crates/hands out/hands.exe`) starts a program on a desktop that nobody sees, plays a text file to it
+`out/hands.exe SCRIPT [FOLDER]` (`coil exe crates/hands out/hands.exe`, into a folder `out/` that exists) starts a program on a desktop that nobody sees, plays a text file to it
 and says what came out. Nobody's mouse or keyboard is used, and no window shows. `crates/compare` opens its windows the same way.
 The scripts of the gallery are in `crates/gallery/scripts` of `rattle-gui`. Each part gets one, and they run from that repo's folder
 in both themes:
