@@ -44,11 +44,10 @@ You need:
 - Windows 11, 64-bit,
 - Git,
 - about 150 MB of disk for the example below, most of it pictures that the script saves,
-- `coil` with its toolchain, from [rattle-coil](https://github.com/vromanov/rattle-coil).
+- `coil` with its toolchain, from [its releases](https://github.com/vromanov/rattle-coil/releases). The page of
+  [rattle-coil](https://github.com/vromanov/rattle-coil#get-started) says how to set it up.
 
-There is no release yet. A release will have `hands.exe`, `compare.exe` and `bench.exe`.
-**`coil` has no release yet either**, and building it takes a copy of `coil.exe`, so today only people who have one
-can go on.
+There is no release of these tools yet. A release will have `hands.exe`, `compare.exe` and `bench.exe`.
 
 The tools are written in [Rattle](https://github.com/anthropics/rattle), a Rust-like language whose **promises** a
 build proves. They use [rattle-base](https://github.com/vromanov/rattle-base), and this example plays a script to the
